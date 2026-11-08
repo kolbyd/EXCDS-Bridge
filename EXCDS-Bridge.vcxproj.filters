@@ -39,7 +39,13 @@
     <ClCompile Include="EXCDS-Bridge\CEXCDSBridge.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="EXCDS-Bridge\KeyboardBridge.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="EXCDS-Bridge\MessageHandler.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="EXCDS-Bridge\Response\ExcdsResponse.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -91,7 +97,13 @@
     <ClInclude Include="EXCDS-Bridge\CEXCDSBridge.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="EXCDS-Bridge\KeyboardBridge.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="EXCDS-Bridge\MessageHandler.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="EXCDS-Bridge\Response\ExcdsResponse.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

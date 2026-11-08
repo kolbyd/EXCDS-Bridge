@@ -1,4 +1,5 @@
 #include "sio_client.h"
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <sstream>
@@ -11,74 +12,25 @@
 #include <cctype>
 #include <Windows.h>
 #include <unordered_set>
-
 #include "ApiHelper.h"
 #include "AircraftInfoParser.h"
 #include "EuroScopePlugIn.h"
 #include "CEXCDSBridge.h"
+#include "KeyboardBridge.h"
 
 #include "MessageHandler.h"
 
-#define ENTER 0x1c
-#define NUMPAD_PLUS 0x4e
-#define BRACKET_CLOSE 0x1b
-
 using namespace sio;
 
+extern sio::client socketClient;
+
 namespace {
-	// Moved global to anonymous namespace for better encapsulation
 	typedef std::tuple<std::string, EuroScopePlugIn::CPosition> EstimatePosn;
 	std::vector<EstimatePosn> estimates;
 
-	// Cache bridge instance to avoid repeated calls
 	CEXCDSBridge* GetBridgeInstance() {
-		static CEXCDSBridge* instance = CEXCDSBridge::GetInstance();
-		return instance;
+		return CEXCDSBridge::GetInstance();
 	}
-
-	std::mutex& KeyboardSendMutex()
-	{
-		static std::mutex mutex;
-		return mutex;
-	}
-
-	void ToggleCapsLock()
-	{
-		INPUT input[2] = {};
-		input[0].type = INPUT_KEYBOARD;
-		input[0].ki.wVk = VK_CAPITAL;
-		input[0].ki.dwFlags = 0;
-		input[1] = input[0];
-		input[1].ki.dwFlags = KEYEVENTF_KEYUP;
-		if (SendInput(2, input, sizeof(INPUT)) != 2) {
-			OutputDebugString("Warning: Caps Lock toggle SendInput failed");
-		}
-	}
-
-	class CapsLockGuard
-	{
-	public:
-		CapsLockGuard()
-			: wasOn_((GetKeyState(VK_CAPITAL) & 1) != 0)
-		{
-			if (wasOn_) {
-				ToggleCapsLock();
-			}
-		}
-
-		~CapsLockGuard()
-		{
-			if (wasOn_) {
-				ToggleCapsLock();
-			}
-		}
-
-		CapsLockGuard(const CapsLockGuard&) = delete;
-		CapsLockGuard& operator=(const CapsLockGuard&) = delete;
-
-	private:
-		bool wasOn_;
-	};
 }
 
 #pragma region Update_Methods
@@ -100,104 +52,34 @@ void MessageHandler::UpdatePositions(sio::event& e)
 			pos.LoadFromStrings(lon.c_str(), lat.c_str());
 			estimates.emplace_back(name, pos);
 		}
+
+		auto response = object_message::create();
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
 	}
 	catch (const std::exception& ex) {
 		const std::string errorMsg = "Failed to update positions: " + std::string(ex.what());
 		OutputDebugString(errorMsg.c_str());
+		try {
+			auto response = object_message::create();
+			AckNotModifiedAndReject(e, response, errorMsg);
+		}
+		catch (...) {}
 	}
 	catch (...) {
 		OutputDebugString("Failed to update positions: Unknown error");
-	}
-}
-
-struct HandleData {
-	unsigned long process_id;
-	HWND window_handle;
-};
-
-BOOL isMainWindow(HWND handle)
-{
-	return GetWindow(handle, GW_OWNER) == nullptr && IsWindowVisible(handle);
-}
-
-BOOL CALLBACK enumWindowsCallback(HWND handle, LPARAM lParam)
-{
-	try {
-		auto& data = *reinterpret_cast<HandleData*>(lParam); // Better cast
-		unsigned long process_id = 0;
-		GetWindowThreadProcessId(handle, &process_id);
-
-		if (data.process_id != process_id || !isMainWindow(handle)) {
-			return TRUE;
+		try {
+			auto response = object_message::create();
+			AckNotModifiedAndReject(e, response, "Failed to update positions.");
 		}
-
-		data.window_handle = handle;
-		return FALSE;
-	}
-	catch (...) {
-		OutputDebugString("Error in enumWindowsCallback");
-		return FALSE;
-	}
-}
-
-HWND findMainWindow(unsigned long process_id)
-{
-	try {
-		HandleData data{ process_id, nullptr };
-		EnumWindows(enumWindowsCallback, reinterpret_cast<LPARAM>(&data));
-		return data.window_handle;
-	}
-	catch (...) {
-		OutputDebugString("Error finding main window");
-		return nullptr;
-	}
-}
-
-void FocusEuroScopeWindow()
-{
-	const HWND mainWindow = findMainWindow(GetCurrentProcessId());
-	if (mainWindow == nullptr) {
-		throw std::runtime_error("Could not find main window");
-	}
-
-	const DWORD currentThreadId = GetCurrentThreadId();
-	const HWND foregroundWindow = GetForegroundWindow();
-	const DWORD foregroundThreadId = foregroundWindow
-		? GetWindowThreadProcessId(foregroundWindow, nullptr)
-		: 0;
-	const DWORD targetThreadId = GetWindowThreadProcessId(mainWindow, nullptr);
-
-	const bool attachForeground = foregroundThreadId != 0
-		&& foregroundThreadId != currentThreadId;
-	const bool attachTarget = targetThreadId != 0
-		&& targetThreadId != currentThreadId
-		&& targetThreadId != foregroundThreadId;
-
-	if (attachForeground) {
-		AttachThreadInput(currentThreadId, foregroundThreadId, TRUE);
-	}
-	if (attachTarget) {
-		AttachThreadInput(currentThreadId, targetThreadId, TRUE);
-	}
-
-	const BOOL focused = SetForegroundWindow(mainWindow);
-
-	if (attachTarget) {
-		AttachThreadInput(currentThreadId, targetThreadId, FALSE);
-	}
-	if (attachForeground) {
-		AttachThreadInput(currentThreadId, foregroundThreadId, FALSE);
-	}
-
-	if (!focused) {
-		throw std::runtime_error("Could not bring EuroScope window to foreground");
+		catch (...) {}
 	}
 }
 
 void MessageHandler::SendPDC(sio::event& e)
 {
 	try {
-		std::lock_guard<std::mutex> lock(KeyboardSendMutex());
+		std::lock_guard<std::mutex> lock(KeyboardBridge::SendMutex());
 
 		const std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
 		const std::string value = e.get_message()->get_map()["value"]->get_string();
@@ -205,17 +87,23 @@ void MessageHandler::SendPDC(sio::event& e)
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		FocusEuroScopeWindow();
-		CapsLockGuard capsGuard;
+		KeyboardBridge::FocusEuroScopeWindow();
+		KeyboardBridge::SleepMs(KeyboardBridge::kFocusSettleMs);
+		KeyboardBridge::CapsLockGuard capsGuard;
+
+		KeyboardBridge::ReturnToCommandLine();
 
 		std::string pdcTarget;
 		pdcTarget.reserve(7 + callsign.length());
 		pdcTarget = ".chat " + callsign;
 
-		SendKeyboardString(pdcTarget);
-		SendKeyboardPresses({ ENTER });
-		SendKeyboardString(value);
-		SendKeyboardPresses({ ENTER });
+		KeyboardBridge::SendString(pdcTarget);
+		KeyboardBridge::SendPresses({ KeyboardBridge::kEnter });
+		KeyboardBridge::SleepMs(KeyboardBridge::kOpenChatMs);
+
+		KeyboardBridge::SendString(value);
+		KeyboardBridge::SendPresses({ KeyboardBridge::kEnter });
+		KeyboardBridge::SleepMs(KeyboardBridge::kPostSendMs);
 
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
@@ -224,13 +112,18 @@ void MessageHandler::SendPDC(sio::event& e)
 		const std::string errorMsg = "PDC Error: " + std::string(ex.what());
 		CEXCDSBridge::SendEuroscopeMessage("PDC WARNING", errorMsg.c_str(), "UNKNOWN");
 		OutputDebugString(errorMsg.c_str());
+		try {
+			auto response = object_message::create();
+			AckNotModifiedAndReject(e, response, errorMsg);
+		}
+		catch (...) {}
 	}
 }
 
 void MessageHandler::SendFrequencyMessage(sio::event& e)
 {
 	try {
-		std::lock_guard<std::mutex> lock(KeyboardSendMutex());
+		std::lock_guard<std::mutex> lock(KeyboardBridge::SendMutex());
 
 		const std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
 		const std::string value = e.get_message()->get_map()["value"]->get_string();
@@ -238,13 +131,17 @@ void MessageHandler::SendFrequencyMessage(sio::event& e)
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		FocusEuroScopeWindow();
-		CapsLockGuard capsGuard;
+		KeyboardBridge::FocusEuroScopeWindow();
+		KeyboardBridge::SleepMs(KeyboardBridge::kFocusSettleMs);
+		KeyboardBridge::CapsLockGuard capsGuard;
 
-		SendKeyboardString(callsign);
-		SendKeyboardPresses({ NUMPAD_PLUS, 0x0E }); // 0x0E is backspace
-		SendKeyboardString(value);
-		SendKeyboardPresses({ BRACKET_CLOSE });
+		KeyboardBridge::ReturnToCommandLine();
+
+		KeyboardBridge::SendString(callsign);
+		KeyboardBridge::SendPresses({ KeyboardBridge::kNumpadPlus, KeyboardBridge::kBackspace });
+		KeyboardBridge::SendString(value);
+		KeyboardBridge::SendPresses({ KeyboardBridge::kBracketClose });
+		KeyboardBridge::SleepMs(KeyboardBridge::kPostSendMs);
 
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
@@ -253,23 +150,32 @@ void MessageHandler::SendFrequencyMessage(sio::event& e)
 		const std::string errorMsg = "Frequency Message Error: " + std::string(ex.what());
 		CEXCDSBridge::SendEuroscopeMessage("PDC WARNING", errorMsg.c_str(), "UNKNOWN");
 		OutputDebugString(errorMsg.c_str());
+		try {
+			auto response = object_message::create();
+			AckNotModifiedAndReject(e, response, errorMsg);
+		}
+		catch (...) {}
 	}
 }
 
 void MessageHandler::SendRawTextMessage(sio::event& e)
 {
 	try {
-		std::lock_guard<std::mutex> lock(KeyboardSendMutex());
+		std::lock_guard<std::mutex> lock(KeyboardBridge::SendMutex());
 
 		const std::string value = e.get_message()->get_map()["value"]->get_string();
 
 		auto response = object_message::create();
 
-		FocusEuroScopeWindow();
-		CapsLockGuard capsGuard;
+		KeyboardBridge::FocusEuroScopeWindow();
+		KeyboardBridge::SleepMs(KeyboardBridge::kFocusSettleMs);
+		KeyboardBridge::CapsLockGuard capsGuard;
 
-		SendKeyboardString(value);
-		SendKeyboardPresses({ ENTER });
+		KeyboardBridge::ReturnToCommandLine();
+
+		KeyboardBridge::SendString(value);
+		KeyboardBridge::SendPresses({ KeyboardBridge::kEnter });
+		KeyboardBridge::SleepMs(KeyboardBridge::kPostSendMs);
 
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
@@ -278,54 +184,11 @@ void MessageHandler::SendRawTextMessage(sio::event& e)
 		const std::string errorMsg = "Raw Text Message Error: " + std::string(ex.what());
 		CEXCDSBridge::SendEuroscopeMessage("PDC WARNING", errorMsg.c_str(), "UNKNOWN");
 		OutputDebugString(errorMsg.c_str());
-	}
-}
-
-void MessageHandler::RequestSectorData(sio::event& e)
-{
-	try {
-		auto* bridgeInstance = GetBridgeInstance();
-		auto elements = sio::array_message::create();
-
-		auto sectorElement = bridgeInstance->SectorFileElementSelectFirst(EuroScopePlugIn::SECTOR_ELEMENT_AIRSPACE);
-
-		while (sectorElement.IsValid()) {
-			auto msg = sio::object_message::create();
-
-			msg->get_map()["type"] = string_message::create("Feature");
-			msg->get_map()["properties"] = sio::object_message::create();
-			msg->get_map()["properties"]->get_map()["name"] = string_message::create(sectorElement.GetName());
-
-			msg->get_map()["geometry"] = sio::object_message::create();
-			msg->get_map()["geometry"]->get_map()["type"] = string_message::create("LineString");
-			msg->get_map()["geometry"]->get_map()["coordinates"] = sio::array_message::create();
-
-			int i = 0;
-			while (i < 100) {
-				EuroScopePlugIn::CPosition* pos = nullptr;
-
-				const bool success = sectorElement.GetPosition(pos, i);
-				if (!success || pos == nullptr) {
-					break;
-				}
-
-				auto coord = sio::array_message::create();
-				coord->get_vector().push_back(double_message::create(pos->m_Latitude));
-				coord->get_vector().push_back(double_message::create(pos->m_Longitude));
-
-				msg->get_map()["geometry"]->get_map()["coordinates"]->get_vector().push_back(coord);
-				++i;
-			}
-
-			elements->get_vector().push_back(msg);
-			sectorElement = bridgeInstance->SectorFileElementSelectNext(sectorElement, EuroScopePlugIn::SECTOR_ELEMENT_AIRSPACE);
+		try {
+			auto response = object_message::create();
+			AckNotModifiedAndReject(e, response, errorMsg);
 		}
-
-		bridgeInstance->GetSocket()->emit("SEND_MAP_DATA", elements);
-	}
-	catch (const std::exception& ex) {
-		const std::string errorMsg = "Sector Data Error: " + std::string(ex.what());
-		OutputDebugString(errorMsg.c_str());
+		catch (...) {}
 	}
 }
 
@@ -346,13 +209,14 @@ void MessageHandler::HandoffTarget(sio::event& e)
 
 		const auto nextController = GetBridgeInstance()->ControllerSelectByPositionId(cjs.c_str());
 		if (!nextController.IsValid()) {
+			AckNotModifiedAndReject(e, response, "Target controller not found.");
 			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot handoff", "UNKNOWN");
 			return;
 		}
 
 		const bool isAssigned = fp.InitiateHandoff(nextController.GetCallsign());
 		if (!isAssigned) {
-			e.put_ack_message(NotModified(response, "Could not handoff target."));
+			AckNotModifiedAndReject(e, response, "Could not handoff target.");
 			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot modify.", "UNKNOWN");
 			return;
 		}
@@ -366,23 +230,103 @@ void MessageHandler::HandoffTarget(sio::event& e)
 	}
 }
 
+EuroScopePlugIn::CFlightPlan MessageHandler::ResolveFlightPlanByCallsign(const std::string& callsign)
+{
+	std::string normalized = callsign;
+	std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+		[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+
+	CEXCDSBridge* bridge = CEXCDSBridge::GetInstance();
+	EuroScopePlugIn::CFlightPlan fp = bridge->FlightPlanSelect(normalized.c_str());
+	if (fp.IsValid()) {
+		return fp;
+	}
+
+	EuroScopePlugIn::CRadarTarget rt = bridge->RadarTargetSelect(normalized.c_str());
+	if (rt.IsValid() && rt.GetCorrelatedFlightPlan().IsValid()) {
+		return rt.GetCorrelatedFlightPlan();
+	}
+
+	return fp;
+}
+
+bool MessageHandler::HandoffAcceptChecks(EuroScopePlugIn::CFlightPlan fp, sio::message::ptr response, sio::event& e)
+{
+	const std::string callsign = response->get_map()["callsign"]->get_string();
+
+	if (!fp.IsValid()) {
+		AckNotModifiedAndReject(e, response, "Flight plan not found.");
+		CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot accept handoff.", "NO_FPLN");
+		return false;
+	}
+
+	CEXCDSBridge* bridge = CEXCDSBridge::GetInstance();
+	EuroScopePlugIn::CController me = bridge->ControllerMyself();
+	const std::string myCjs = me.IsValid() ? ApiHelper::SafeString(me.GetPositionId()) : "";
+	const std::string handoffTarget = ApiHelper::SafeString(fp.GetHandoffTargetControllerId());
+	const int state = fp.GetState();
+	const bool transferToMe =
+		state == EuroScopePlugIn::FLIGHT_PLAN_STATE_TRANSFER_TO_ME_INITIATED ||
+		(!myCjs.empty() && handoffTarget == myCjs);
+
+	if (!transferToMe) {
+		AckNotModifiedAndReject(e, response, "No inbound handoff to accept.");
+		CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot accept handoff.", "NO_HO");
+		return false;
+	}
+
+	return true;
+}
+
+bool MessageHandler::HandoffRefuseChecks(EuroScopePlugIn::CFlightPlan fp, sio::message::ptr response, sio::event& e)
+{
+	const std::string callsign = response->get_map()["callsign"]->get_string();
+
+	if (!fp.IsValid()) {
+		AckNotModifiedAndReject(e, response, "Flight plan not found.");
+		CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot refuse handoff.", "NO_FPLN");
+		return false;
+	}
+
+	const std::string handoffTarget = ApiHelper::SafeString(fp.GetHandoffTargetControllerId());
+	const int state = fp.GetState();
+	const bool activeHandoff =
+		state == EuroScopePlugIn::FLIGHT_PLAN_STATE_TRANSFER_TO_ME_INITIATED ||
+		state == EuroScopePlugIn::FLIGHT_PLAN_STATE_TRANSFER_FROM_ME_INITIATED ||
+		!handoffTarget.empty();
+
+	if (!activeHandoff) {
+		AckNotModifiedAndReject(e, response, "No active handoff to refuse.");
+		CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot refuse handoff.", "NO_HO");
+		return false;
+	}
+
+	return true;
+}
+
 void MessageHandler::RefuseHandoff(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-
-		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
+		std::transform(callsign.begin(), callsign.end(), callsign.begin(),
+			[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
 
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		// Is the flight plan valid?
-		if (!fp.IsValid()) {
+		EuroScopePlugIn::CFlightPlan fp = ResolveFlightPlanByCallsign(callsign);
+		if (!HandoffRefuseChecks(fp, response, e)) {
 			return;
 		}
 
 		fp.RefuseHandoff();
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
+
+		EuroScopePlugIn::CFlightPlan updated = ResolveFlightPlanByCallsign(callsign);
+		if (updated.IsValid()) {
+			EmitFlightPlanPatch(updated, "FP_CTRL_UPDATE");
+		}
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Refuse handoff error");
@@ -392,30 +336,70 @@ void MessageHandler::RefuseHandoff(sio::event& e)
 void MessageHandler::AcceptHandoff(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-
-		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
+		std::transform(callsign.begin(), callsign.end(), callsign.begin(),
+			[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
 
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		// Is the flight plan valid?
+		EuroScopePlugIn::CFlightPlan fp = ResolveFlightPlanByCallsign(callsign);
 		if (!fp.IsValid()) {
+			AckNotModifiedAndReject(e, response, "Flight plan not found.");
+			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot accept handoff.", "NO_FPLN");
 			return;
 		}
 
-		fp.AcceptHandoff();
+		CEXCDSBridge* bridge = CEXCDSBridge::GetInstance();
+		EuroScopePlugIn::CController me = bridge->ControllerMyself();
+		const std::string myCjs = me.IsValid() ? ApiHelper::SafeString(me.GetPositionId()) : "";
+		const std::string handoffTarget = ApiHelper::SafeString(fp.GetHandoffTargetControllerId());
+		const int state = fp.GetState();
+		const bool transferToMe =
+			state == EuroScopePlugIn::FLIGHT_PLAN_STATE_TRANSFER_TO_ME_INITIATED ||
+			(!myCjs.empty() && handoffTarget == myCjs);
+
+		if (transferToMe) {
+			fp.AcceptHandoff();
+		}
+		else {
+			// VAATS may show Accept Handoff while ES HO state lags — fall back to assume.
+			const bool ownedByOther =
+				!fp.GetTrackingControllerIsMe() && strlen(fp.GetTrackingControllerId()) != 0;
+			if (ownedByOther) {
+				AckNotModifiedAndReject(e, response, "Aircraft is being tracked by another controller.");
+				CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot accept handoff.", "ALREADY_TRACKED");
+				return;
+			}
+
+			if (!fp.StartTracking()) {
+				AckNotModifiedAndReject(e, response, "No inbound handoff and StartTracking failed.");
+				CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot assume.", "UNKNOWN");
+				return;
+			}
+		}
+
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
+
+		EuroScopePlugIn::CFlightPlan updated = ResolveFlightPlanByCallsign(callsign);
+		if (updated.IsValid()) {
+			EmitFlightPlanPatch(updated, "FP_CTRL_UPDATE");
+		}
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Accept handoff error");
+		try {
+			auto response = object_message::create();
+			AckNotModifiedAndReject(e, response, "Accept handoff exception.");
+		}
+		catch (...) {}
 	}
 }
 
 void MessageHandler::RefuseCoordination(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
 
 		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
@@ -423,12 +407,14 @@ void MessageHandler::RefuseCoordination(sio::event& e)
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		// Is the flight plan valid?
 		if (!fp.IsValid()) {
+			AckNotModifiedAndReject(e, response, "Flight plan not found.");
 			return;
 		}
 
 		fp.RefuseCoordination();
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Refuse coordination error");
@@ -438,7 +424,6 @@ void MessageHandler::RefuseCoordination(sio::event& e)
 void MessageHandler::AcceptCoordination(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
 
 		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
@@ -446,12 +431,14 @@ void MessageHandler::AcceptCoordination(sio::event& e)
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		// Is the flight plan valid?
 		if (!fp.IsValid()) {
+			AckNotModifiedAndReject(e, response, "Flight plan not found.");
 			return;
 		}
 
 		fp.AcceptCoordination();
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Accept coordination error");
@@ -461,7 +448,6 @@ void MessageHandler::AcceptCoordination(sio::event& e)
 void MessageHandler::CorrelateTarget(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
 		std::string id = e.get_message()->get_map()["es_id"]->get_string();
 
@@ -471,12 +457,14 @@ void MessageHandler::CorrelateTarget(sio::event& e)
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		// Is the flight plan valid?
 		if (!fp.IsValid() || !rt.IsValid()) {
+			AckNotModifiedAndReject(e, response, "Flight plan or radar target not found.");
 			return;
 		}
 
 		fp.CorrelateWithRadarTarget(rt);
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Correlate target error");
@@ -486,7 +474,6 @@ void MessageHandler::CorrelateTarget(sio::event& e)
 void MessageHandler::DecorrelateTarget(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
 
 		EuroScopePlugIn::CRadarTarget rt = CEXCDSBridge::GetInstance()->RadarTargetSelect(callsign.c_str());
@@ -494,12 +481,14 @@ void MessageHandler::DecorrelateTarget(sio::event& e)
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		// Is the flight plan valid?
 		if (!rt.IsValid()) {
+			AckNotModifiedAndReject(e, response, "Radar target not found.");
 			return;
 		}
 
 		rt.Uncorrelate();
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Decorrelate target error");
@@ -509,18 +498,14 @@ void MessageHandler::DecorrelateTarget(sio::event& e)
 void MessageHandler::UpdateScratchPad(sio::event& e)
 {
 	try {
-
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
 		std::string value = e.get_message()->get_map()["value"]->get_string();
 
-		// Init Response
 		message::ptr response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
 		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
 
-		// Is the flight plan valid?
 		if (!FlightPlanChecks(fp, response, e)) {
 			return;
 		}
@@ -531,17 +516,18 @@ void MessageHandler::UpdateScratchPad(sio::event& e)
 			isAssigned = fp.GetControllerAssignedData().SetScratchPadString(value.c_str());
 		}
 		catch (...) {
-			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot modify scrathpad.", "UNKNOWN");
+			AckNotModifiedAndReject(e, response, "Exception thrown when attempting to modify scratchpad.");
+			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot modify scratchpad.", "UNKNOWN");
+			return;
 		}
 
 		if (!isAssigned) {
-			e.put_ack_message(NotModified(response, "Unknown reason."));
-
+			AckNotModifiedAndReject(e, response, "The scratchpad was not modified.");
 			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot modify.", "UNKNOWN");
 			return;
 		}
 
-		// Tell EXCDS the change is done
+		EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
 	}
@@ -579,6 +565,7 @@ void MessageHandler::UpdateRoute(sio::event& e)
 
 		fp.GetFlightPlanData().AmendFlightPlan();
 
+		EmitFlightPlanPatch(fp, "FP_PLAN_UPDATE");
 		// Tell EXCDS the change is done
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
@@ -678,42 +665,61 @@ void MessageHandler::UpdateDepartureTime(sio::event& e)
 void MessageHandler::UpdateAltitude(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
-		std::string id = e.get_message()->get_map()["id"]->get_string();
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		int cleared = e.get_message()->get_map()["cleared"]->get_int();
-		int final = e.get_message()->get_map()["final"]->get_int();
-		int coordinated = e.get_message()->get_map()["coordinated"]->get_int();
-		// Reported altitude is synced via annotation 2 (`cleared|reported`); slot 8 is PAM.
-		int enterCoordinated = e.get_message()->get_map()["enter"]->get_int();
-		if (!enterCoordinated) enterCoordinated = -1;
+		auto& payload = e.get_message()->get_map();
+		std::string callsign = payload["callsign"]->get_string();
+		int cleared = payload["cleared"]->get_int();
+		int final = payload["final"]->get_int();
+		int coordinated = payload["coordinated"]->get_int();
 
-		// Init Response
+		// VAATS sends `entry`; older payloads used `enter`. -1 means no change.
+		int entry = -1;
+		try {
+			if (payload.count("entry") && payload["entry"]) {
+				entry = payload["entry"]->get_int();
+			}
+		}
+		catch (...) {}
+		if (entry == -1) {
+			try {
+				if (payload.count("enter") && payload["enter"]) {
+					entry = payload["enter"]->get_int();
+					if (!entry) entry = -1;
+				}
+			}
+			catch (...) {}
+		}
+
 		message::ptr response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
 		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
 
-		// Is the flight plan valid?
 		if (!FlightPlanChecks(fp, response, e)) {
 			return;
 		}
-		if (cleared != -1)
+
+		if (cleared != -1) {
 			fp.GetControllerAssignedData().SetClearedAltitude(cleared);
+		}
 
 		if (final != -1) {
-			// fp.GetFlightPlanData().SetFinalAltitude(final);
+			fp.GetFlightPlanData().SetFinalAltitude(final);
 			fp.GetControllerAssignedData().SetFinalAltitude(final);
 		}
 
-		if (coordinated > 0)
+		EuroScopePlugIn::CController next = CEXCDSBridge::GetInstance()->ControllerSelect(fp.GetCoordinatedNextController());
+		if (coordinated != -1 && next.IsValid()) {
 			fp.InitiateCoordination(fp.GetCoordinatedNextController(), fp.GetNextCopxPointName(), coordinated);
-		if (enterCoordinated != -1)
-			fp.InitiateCoordination(fp.GetTrackingControllerId(), fp.GetEntryCoordinationPointName(), enterCoordinated);
+		}
+
+		EuroScopePlugIn::CController tracking = CEXCDSBridge::GetInstance()->ControllerSelectByPositionId(fp.GetTrackingControllerId());
+		if (entry != -1 && tracking.IsValid()) {
+			fp.InitiateCoordination(fp.GetTrackingControllerId(), fp.GetEntryCoordinationPointName(), entry);
+		}
 
 		fp.GetFlightPlanData().AmendFlightPlan();
 
-		// Tell EXCDS the change is done
+		EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
 	}
@@ -822,6 +828,7 @@ void MessageHandler::UpdateSpeed(sio::event& e)
 			return;
 		}
 
+		EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
 		// Tell EXCDS the change is done
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
@@ -888,45 +895,6 @@ void MessageHandler::UpdateFlightPlan(sio::event& e)
 	}
 }
 
-void MessageHandler::UpdateEstimate(sio::event& e)
-{
-	try {
-		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string time = e.get_message()->get_map()["time"]->get_string();
-		std::string vor = e.get_message()->get_map()["vor"]->get_string();
-
-		// Init Response
-		message::ptr response = object_message::create();
-		response->get_map()["callsign"] = string_message::create(callsign);
-
-		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
-
-		// Is the flight plan valid?
-		if (!FlightPlanChecks(fp, response, e)) {
-			return;
-		}
-
-		fp.GetControllerAssignedData().SetFlightStripAnnotation(6, vor.c_str());
-		fp.GetControllerAssignedData().SetFlightStripAnnotation(7, "");
-
-		fp.GetFlightPlanData().AmendFlightPlan();
-
-		//if (!isAssigned) {
-		//	e.put_ack_message(NotModified(response, "Unknown reason."));
-
-		//	CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot modify.", "UNKNOWN");
-		//	return;
-		//}
-
-		response->get_map()["modified"] = bool_message::create(true);
-		e.put_ack_message(response);
-	}
-	catch (...) {
-		OutputDebugString("EXCDS Error: Update estimate error");
-	}
-}
-
 void MessageHandler::UpdateAircraftStatus(sio::event& e)
 {
 	try {
@@ -951,6 +919,7 @@ void MessageHandler::UpdateAircraftStatus(sio::event& e)
 		fp.GetFlightPlanData().AmendFlightPlan();
 
 		if (success) {
+			EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
 			response->get_map()["modified"] = bool_message::create(true);
 			e.put_ack_message(response);
 		}
@@ -968,41 +937,45 @@ void MessageHandler::UpdateAircraftStatus(sio::event& e)
 void MessageHandler::UpdateTrackingStatus(sio::event& e)
 {
 	try {
-		// Get aircraft data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::transform(callsign.begin(), callsign.end(), callsign.begin(),
+			[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
 		bool assumed = e.get_message()->get_map()["assumed"]->get_bool();
 
-		// Init Response
 		message::ptr response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
 
-		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
+		EuroScopePlugIn::CFlightPlan fp = ResolveFlightPlanByCallsign(callsign);
 
-		// Is the flight plan valid?
 		if (!FlightPlanChecks(fp, response, e)) {
 			return;
 		}
 
-		bool isAssigned;
-
-		if (assumed)
-			isAssigned = fp.StartTracking();
-		else
-			isAssigned = fp.EndTracking();
+		bool isAssigned = assumed ? fp.StartTracking() : fp.EndTracking();
 
 		if (!isAssigned) {
-			e.put_ack_message(NotModified(response, "Unknown reason."));
-
+			AckNotModifiedAndReject(e, response, assumed ? "StartTracking failed." : "EndTracking failed.");
 			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot modify.", "UNKNOWN");
 			return;
 		}
 
-		// Tell EXCDS the change is done
+		// Ownership flags can lag the bool return — trust Start/EndTracking success
+		// and push a patch; do not hard-reject on a stale re-read.
+		fp = ResolveFlightPlanByCallsign(callsign);
+		if (fp.IsValid()) {
+			EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
+		}
+
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Update tracking status error");
+		try {
+			auto response = object_message::create();
+			AckNotModifiedAndReject(e, response, "Update tracking status exception.");
+		}
+		catch (...) {}
 	}
 }
 
@@ -1014,7 +987,14 @@ void MessageHandler::PushFlightStrip(sio::event& e)
 
 		CEXCDSBridge* bridgeInstance = CEXCDSBridge::GetInstance();
 
+		message::ptr response = object_message::create();
+		response->get_map()["callsign"] = string_message::create(callsign);
+
 		EuroScopePlugIn::CFlightPlan fp = bridgeInstance->FlightPlanSelect(callsign.c_str());
+		if (!fp.IsValid()) {
+			AckNotModifiedAndReject(e, response, "Flight plan not found.");
+			return;
+		}
 
 		EuroScopePlugIn::CController ctrlr = bridgeInstance->ControllerSelectByPositionId(targetController.c_str());
 		if (!ctrlr.IsValid()) {
@@ -1027,6 +1007,9 @@ void MessageHandler::PushFlightStrip(sio::event& e)
 		else {
 			fp.PushFlightStrip(targetController.c_str());
 		}
+
+		response->get_map()["modified"] = bool_message::create(true);
+		e.put_ack_message(response);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Failed to push flight strip");
@@ -1054,6 +1037,7 @@ void MessageHandler::UpdateAnnotation(sio::event& e)
 
 		fp.GetControllerAssignedData().SetFlightStripAnnotation(index, text.c_str());
 
+		EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
 		// Tell EXCDS the change is done
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
@@ -1096,8 +1080,10 @@ void MessageHandler::UpdateSquawk(sio::event& e)
 			return;
 		}
 
+		EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
 		// Tell EXCDS the change is done
 		response->get_map()["modified"] = bool_message::create(true);
+		response->get_map()["squawk"] = string_message::create(newCode);
 		e.put_ack_message(response);
 	}
 	catch (...) {
@@ -1288,7 +1274,7 @@ void MessageHandler::HandleNewFlightPlan(sio::event& e)
 		message::ptr fpData = object_message::create();
 		if (PrepareFlightPlanDataResponse(fp, fpData, true)) {
 			AppendFlightPlanEsTracking(fp, fpData);
-			CEXCDSBridge::GetInstance()->GetSocket()->emit("SEND_FP_DATA", fpData);
+			CEXCDSBridge::EmitSafe("SEND_FP_DATA", fpData);
 		}
 
 		// Tell EXCDS the change is done
@@ -1308,6 +1294,14 @@ void MessageHandler::SyncAnnotations(sio::event& e)
 
 		if (annotations.size() != 6) {
 			OutputDebugString("EXCDS Error: Failed to sync annotations - annotation size disagree");
+			message::ptr response = object_message::create();
+			try {
+				response->get_map()["callsign"] = string_message::create(
+					e.get_message()->get_map()["callsign"]->get_string()
+				);
+			}
+			catch (...) {}
+			AckNotModifiedAndReject(e, response, "Annotation payload size mismatch.");
 			return;
 		}
 
@@ -1335,31 +1329,35 @@ void MessageHandler::SyncAnnotations(sio::event& e)
 		fp.GetControllerAssignedData().SetFlightStripAnnotation(5, annotationStrings[4].c_str());
 		fp.GetControllerAssignedData().SetFlightStripAnnotation(7, annotationStrings[5].c_str());
 
+		// Local annotations are already written — acknowledge even if no controllers to push.
+		EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
+
 		const auto ctrls = e.get_message()->get_map()["controllers"]->get_vector();
 
-		if (ctrls.size() == 0) {
-			OutputDebugString("Aborting annotation sync, no controllers provided");
-			return;
-		}
+		if (ctrls.size() > 0) {
+			std::vector<std::string> controllers;
+			controllers.reserve(ctrls.size());
 
-		std::vector<std::string> controllers;
-		controllers.reserve(controllers.size());
-
-		for (const auto& c : ctrls) {
-			if (c->get_flag() == sio::message::flag_string)
-				controllers.push_back(c->get_string());
-			else
-				controllers.push_back("");
-		}
-
-		for (const auto& controller : controllers) {
-			EuroScopePlugIn::CController ctrlr = CEXCDSBridge::GetInstance()->ControllerSelectByPositionId(controller.c_str());
-			if (ctrlr.IsValid()) {
-				fp.PushFlightStrip(ctrlr.GetPositionId());
+			for (const auto& c : ctrls) {
+				if (c->get_flag() == sio::message::flag_string)
+					controllers.push_back(c->get_string());
+				else
+					controllers.push_back("");
 			}
-			else {
-				OutputDebugString(("Failed to push strip to controller " + controller + ", invalid controller").c_str());
+
+			for (const auto& controller : controllers) {
+				if (controller.empty()) continue;
+				EuroScopePlugIn::CController ctrlr = CEXCDSBridge::GetInstance()->ControllerSelectByPositionId(controller.c_str());
+				if (ctrlr.IsValid()) {
+					fp.PushFlightStrip(ctrlr.GetPositionId());
+				}
+				else {
+					OutputDebugString(("Failed to push strip to controller " + controller + ", invalid controller").c_str());
+				}
 			}
+		}
+		else {
+			OutputDebugString("Annotation sync: no controllers to push (local annotations applied)");
 		}
 
 		response->get_map()["modified"] = bool_message::create(true);
@@ -1383,41 +1381,6 @@ void MessageHandler::SyncAnnotations(sio::event& e)
 */
 
 #pragma region Request_Methods
-
-void MessageHandler::RequestAirports(message::ptr response)
-{
-	try {
-
-		CEXCDSBridge* bridgeInstance = CEXCDSBridge::GetInstance();
-
-		// Get a list of controllers
-		EuroScopePlugIn::CController controller = bridgeInstance->ControllerSelectFirst();
-		sio::message::ptr controllers = sio::array_message::create();
-
-		while (controller.IsValid())
-		{
-			controllers->get_vector().push_back(string_message::create(controller.GetCallsign()));
-
-			controller = bridgeInstance->ControllerSelectNext(controller);
-		}
-
-		// Get which airports are active
-		EuroScopePlugIn::CSectorElement airport = bridgeInstance->SectorFileElementSelectFirst(EuroScopePlugIn::SECTOR_ELEMENT_AIRPORT);
-		sio::message::ptr airports = sio::array_message::create();
-
-		while (airport.IsValid())
-		{
-			// Check if the element is used as a departure (true) or arrival (false)
-			if (airport.IsElementActive(true) || airport.IsElementActive(false))
-			{
-				airports->get_vector().push_back(string_message::create(airport.GetAirportName()));
-			}
-
-			airport = bridgeInstance->SectorFileElementSelectNext(airport, EuroScopePlugIn::SECTOR_ELEMENT_AIRPORT);
-		}
-	}
-	catch (...) {}
-}
 
 void MessageHandler::RequestAllAircraft(sio::event& e)
 {
@@ -1448,7 +1411,7 @@ void MessageHandler::RequestAllAircraft(sio::event& e)
 			flightPlan = bridgeInstance->FlightPlanSelectNext(flightPlan);
 		}
 
-		bridgeInstance->GetSocket()->emit("MASS_SEND_FP_DATA", arrayMessage);
+		CEXCDSBridge::EmitSafe("MASS_SEND_FP_DATA", arrayMessage);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Failed to request all aircraft");
@@ -1479,7 +1442,7 @@ void MessageHandler::RequestAircraftByCallsign(sio::event& e)
 		if (prepared) {
 			MessageHandler::AppendFlightPlanEsTracking(fp, response);
 		}
-		CEXCDSBridge::GetSocket()->emit("SEND_FP_DATA", response);
+		CEXCDSBridge::EmitSafe("SEND_FP_DATA", response);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Failed to request a/c by callsign");
@@ -1533,444 +1496,10 @@ void MessageHandler::RequestAircraftByDestination(sio::event& e)
 			flightPlan = bridgeInstance->FlightPlanSelectNext(flightPlan);
 		}
 
-		bridgeInstance->GetSocket()->emit("MASS_SEND_FP_DATA", arrayMessage);
+		CEXCDSBridge::EmitSafe("MASS_SEND_FP_DATA", arrayMessage);
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: Failed to request aircraft by destination");
-	}
-}
-
-void MessageHandler::PrepareRadarTargetResponse(EuroScopePlugIn::CRadarTarget rt, message::ptr response)
-{
-#if _DEBUG
-	char buf[100];
-	struct tm newTime;
-	time_t t = time(0);
-
-	localtime_s(&newTime, &t);
-	std::strftime(buf, 100, "%Y-%m-%d %H:%M:%S", &newTime);
-	response->get_map()["timestamp"] = string_message::create(buf);
-#endif// Radar & Position
-	// PPS Enum
-	// 0 - Not on Radar
-	// 1 - SSR Correlated
-	// 2 - SSR & PSR Correleated
-	// 3 - SSR Uncorrelated
-	// 4 - SSR & PSR Uncorrelated
-	// 5 - Conflict / MSAW
-	// 6 - Emergency
-	// 7 - SSR Block
-	// 8 - PSR Correlated VFR
-	// 9 - Poor PSR
-	// 10 - Poor SSR
-	// 11 - VFR
-	// 12 - RVSM
-	// 13 - PSR
-	// 14 - Extrapolated
-	// 15 - ADSB W/O RVSM
-	// 16 - ADSB RVSM
-	// 17 - ADSB VFR
-	// 18 - ADSB Emergency
-	// 19 - ADSB Uncorrelated
-
-	try {
-		int pps = 2;
-		std::string ssr = "";
-		double latitude = 0;
-		double longitude = 0;
-
-		int modec = 0;
-		int vs = 0;
-		int groundSpeed = 0;
-		bool ADSB = true;
-		bool RVSM = false;
-		bool RNAV = false;
-		bool ident = false;
-		bool VFR = false;
-		bool reachedAltitude = false;
-		std::string squawk = "0000";
-		bool isCorrelated = false;
-		std::string callsign;
-		int reportedGs = 0;
-
-		// 0 is FP track
-		// 1 is Bravo (collapsed)
-		// 2 is Alpha (forced open)
-		int tagType = 0;
-
-		if (rt.GetPosition().IsValid())
-		{
-			callsign = rt.GetCallsign();
-
-			ssr = rt.GetPosition().GetSquawk();
-
-			latitude = rt.GetPosition().GetPosition().m_Latitude;
-			longitude = rt.GetPosition().GetPosition().m_Longitude;
-
-			if (rt.GetPosition().GetFlightLevel() >= 18000)
-				modec = (rt.GetPosition().GetFlightLevel() + 50) / 100;
-			else
-				modec = (rt.GetPosition().GetPressureAltitude() + 50) / 100;
-
-			vs = rt.GetVerticalSpeed();
-			reportedGs = rt.GetPosition().GetReportedGS();
-
-			if (rt.GetPosition().GetTransponderI())
-				ident = true;
-
-			std::string transponderSquawk = rt.GetPosition().GetSquawk();
-			std::string fpSquawk = "";
-
-			if (rt.GetCorrelatedFlightPlan().IsValid())
-			{
-				EuroScopePlugIn::CFlightPlan fp = rt.GetCorrelatedFlightPlan();
-				std::string remarks = fp.GetFlightPlanData().GetRemarks();
-
-				isCorrelated = true;
-
-				const std::string aircraftInfo = ApiHelper::SafeString(fp.GetFlightPlanData().GetAircraftInfo());
-				const std::string fpType = ApiHelper::SafeString(fp.GetFlightPlanData().GetAircraftFPType());
-				const ResolvedAircraftCapabilities caps = AircraftInfoParser::Resolve(
-					aircraftInfo,
-					fpType,
-					fp.GetFlightPlanData().GetAircraftWtc(),
-					fp.GetFlightPlanData().GetCapibilities(),
-					fp.GetFlightPlanData().IsRvsm());
-
-				RVSM = caps.rvsm;
-				RNAV = caps.rnav;
-				ADSB = true;
-
-				if (remarks.find("CANMANDATE") != std::string::npos || caps.wtcat != 'L')
-					ADSB = false;
-
-				if (caps.adsb)
-					ADSB = true;
-
-				VFR = strcmp(fp.GetFlightPlanData().GetPlanType(), "V") == 0;
-
-				fpSquawk = fp.GetControllerAssignedData().GetSquawk();
-			}
-		}
-
-		bool MEDEVAC = false;
-		std::string wt = "";
-		std::string reportedAltitude = "";
-		std::string clearedAltitude = "";
-		bool altitudeError = false;
-		int finalAltitude = 0;
-		int plannedAlt = 0;
-		std::string hocjs = "";
-		std::string assignedSpeed = "";
-		int estimatedIas = 0;
-		int estimatedMach = 0;
-		std::string cjs = "";
-		std::string acType = "";
-		std::string destination = "";
-		std::string depRwy = "";
-		std::string arrRwy = "";
-		std::string origin = "";
-		int eta = 0;
-		int distanceToDestination = 0;
-		std::string sfi = "";
-		bool isTrackedByMe = false;
-		bool hoBlink = false;
-		bool isVfr = false;
-		bool ram = false;
-		sio::message::ptr pointsMessage = sio::array_message::create();
-		int assignedHeading = 0;
-		int trackingState = EuroScopePlugIn::FLIGHT_PLAN_STATE_NON_CONCERNED;
-		bool cleared = false;
-		std::string groundStatus = "NSTS";
-		std::string nextCjs = "";
-		std::string assignedSquawk = "";
-		std::string etd = "";
-		std::string atd = "";
-		std::string route = "";
-		std::string remarks = "";
-		std::string filedSpeed = "";
-		int sectorEntryTime = 0;
-		int sectorExitTime = 0;
-		std::string commType = "";
-		std::string corrCallsign = "";
-		double frequency = 199.998;
-
-		std::string ann1 = "";
-		std::string ann2 = "";
-		std::string ann3 = "";
-		std::string ann4 = "";
-		std::string ann5 = "";
-		std::string ann6 = "";
-		std::string ann7 = "";
-		std::string ann8 = "";
-		std::string ann9 = "";
-
-		if (rt.GetCorrelatedFlightPlan().IsValid())
-		{
-			EuroScopePlugIn::CFlightPlan fp = rt.GetCorrelatedFlightPlan();
-			std::string remarks = fp.GetFlightPlanData().GetRemarks();
-			CEXCDSBridge* bridgeInstance = CEXCDSBridge::GetInstance();
-
-			ram = fp.GetRAMFlag();
-
-			cjs = fp.GetTrackingControllerId();
-
-			corrCallsign = fp.GetCallsign();
-
-			EuroScopePlugIn::CController trackingController = bridgeInstance->ControllerSelectByPositionId(fp.GetTrackingControllerId());
-			frequency = trackingController.GetPrimaryFrequency();
-
-			EuroScopePlugIn::CController nextController = bridgeInstance->ControllerSelect(fp.GetCoordinatedNextController());
-			if (nextController.IsValid())
-			{
-				nextCjs = nextController.GetPositionId();
-			}
-
-			if (fp.GetSectorExitMinutes() < 3 && fp.GetState() == EuroScopePlugIn::FLIGHT_PLAN_STATE_ASSUMED)
-			{
-				hoBlink = true;
-			}
-
-			remarks = fp.GetFlightPlanData().GetRemarks();
-
-			if (remarks.find("STS/MEDEVAC") != std::string::npos)
-				MEDEVAC = true;
-
-			{
-				const std::string aircraftInfo = ApiHelper::SafeString(fp.GetFlightPlanData().GetAircraftInfo());
-				const std::string fpType = ApiHelper::SafeString(fp.GetFlightPlanData().GetAircraftFPType());
-				const ResolvedAircraftCapabilities caps = AircraftInfoParser::Resolve(
-					aircraftInfo,
-					fpType,
-					fp.GetFlightPlanData().GetAircraftWtc(),
-					fp.GetFlightPlanData().GetCapibilities(),
-					fp.GetFlightPlanData().IsRvsm());
-				wt = AircraftInfoParser::WtcatToRadarSymbol(caps.wtcat);
-			}
-
-			// Reported altitude: second pipe field of annotation 2 (`cleared|reported`).
-			// Annotation 8 is PAM and must not be treated as reported altitude.
-			reportedAltitude = ApiHelper::PipeField(
-				ApiHelper::SafeString(fp.GetControllerAssignedData().GetFlightStripAnnotation(2)),
-				1);
-
-			int tempAlt = fp.GetControllerAssignedData().GetClearedAltitude();
-			if (tempAlt == 1)
-				clearedAltitude = "CAPR";
-			else if (tempAlt == 2 || tempAlt == 3)
-				clearedAltitude = "B";
-			else if (tempAlt == 0)
-				clearedAltitude = "C" + std::to_string(fp.GetFinalAltitude() / 100);
-			else if (tempAlt > 0)
-				clearedAltitude = "C" + std::to_string(tempAlt / 100);
-			else
-				clearedAltitude = "Cclr";
-
-			int alt = modec * 100;
-			int compareAltFeet = tempAlt;
-			if (tempAlt == 0)
-				compareAltFeet = fp.GetFinalAltitude();
-
-			if (tempAlt == 1 || tempAlt == 2 || tempAlt == 3) {
-				// Approach / out-of-control — no standard cleared-alt comparison
-			}
-			else if (alt > compareAltFeet + 200 || alt < compareAltFeet - 200) {
-				if (rt.GetVerticalSpeed() < 200 && rt.GetVerticalSpeed() > -200)
-					altitudeError = true;
-				if (alt < compareAltFeet - 200 && rt.GetVerticalSpeed() < -200)
-					altitudeError = true;
-				if (alt > compareAltFeet + 200 && rt.GetVerticalSpeed() > 200)
-					altitudeError = true;
-			}
-			else
-				reachedAltitude = true;
-
-			finalAltitude = fp.GetControllerAssignedData().GetFinalAltitude() / 100;
-			if (finalAltitude == 0)
-				finalAltitude = fp.GetFlightPlanData().GetFinalAltitude() / 100;
-			plannedAlt = fp.GetFlightPlanData().GetFinalAltitude() / 100;
-
-			hocjs = fp.GetHandoffTargetControllerId();
-
-			if (fp.GetControllerAssignedData().GetAssignedMach() > 0) {
-				double val = fp.GetControllerAssignedData().GetAssignedMach();
-				val = val / 100;
-				assignedSpeed = "A" + std::to_string(val);
-			}
-			else if (fp.GetControllerAssignedData().GetAssignedSpeed() > 0)
-				assignedSpeed = "A" + std::to_string(fp.GetControllerAssignedData().GetAssignedSpeed());
-
-			if (rt.GetPosition().IsValid())
-			{
-				estimatedIas = fp.GetFlightPlanData().PerformanceGetIas(rt.GetPosition().GetPressureAltitude(), 0);
-				estimatedMach = fp.GetFlightPlanData().PerformanceGetMach(rt.GetPosition().GetFlightLevel(), 0);
-			}
-
-			acType = fp.GetFlightPlanData().GetAircraftFPType();
-			destination = fp.GetFlightPlanData().GetDestination();
-			origin = fp.GetFlightPlanData().GetOrigin();
-
-			depRwy = fp.GetFlightPlanData().GetDepartureRwy();
-			arrRwy = fp.GetFlightPlanData().GetArrivalRwy();
-
-			eta = fp.GetPositionPredictions().GetPointsNumber();
-			distanceToDestination = fp.GetDistanceToDestination();
-
-			switch (fp.GetControllerAssignedData().GetCommunicationType())
-			{
-			case 'R':
-			case 'r':
-				commType = "R";
-				break;
-			case 't':
-			case 'T':
-				commType = "T";
-				break;
-			default:
-				commType = "V";
-			}
-
-			sfi = fp.GetControllerAssignedData().GetScratchPadString();
-
-			const char* flightRules = fp.GetFlightPlanData().GetPlanType();
-			if (strcmp(flightRules, "V") == 0) isVfr = true;
-
-			trackingState = fp.GetState();
-
-			cleared = fp.GetClearenceFlag();
-			groundStatus = fp.GetGroundState();
-
-			assignedSquawk = fp.GetControllerAssignedData().GetSquawk();
-
-			etd = fp.GetFlightPlanData().GetEstimatedDepartureTime();
-			atd = fp.GetFlightPlanData().GetActualDepartureTime();
-
-			for (int i = 0; i < fp.GetExtractedRoute().GetPointsNumber(); i++) {
-				sio::message::ptr msg = sio::object_message::create();
-
-				EuroScopePlugIn::CPosition pos = fp.GetExtractedRoute().GetPointPosition(i);
-				msg->get_map()["lat"] = double_message::create(pos.m_Latitude);
-				msg->get_map()["long"] = double_message::create(pos.m_Longitude);
-
-				msg->get_map()["name"] = string_message::create(fp.GetExtractedRoute().GetPointName(i));
-				msg->get_map()["eta"] = int_message::create(fp.GetExtractedRoute().GetPointDistanceInMinutes(i));
-
-				pointsMessage->get_vector().push_back(msg);
-			}
-
-			assignedHeading = fp.GetControllerAssignedData().GetAssignedHeading();
-
-			route = fp.GetFlightPlanData().GetRoute();
-
-			filedSpeed = fp.GetFlightPlanData().GetTrueAirspeed();
-
-			sectorEntryTime = fp.GetSectorEntryMinutes();
-			sectorExitTime = fp.GetSectorExitMinutes();
-
-			ann1 = fp.GetControllerAssignedData().GetFlightStripAnnotation(0);
-			ann2 = fp.GetControllerAssignedData().GetFlightStripAnnotation(1);
-			ann3 = fp.GetControllerAssignedData().GetFlightStripAnnotation(2);
-			ann4 = fp.GetControllerAssignedData().GetFlightStripAnnotation(3);
-			ann5 = fp.GetControllerAssignedData().GetFlightStripAnnotation(4);
-			ann6 = fp.GetControllerAssignedData().GetFlightStripAnnotation(5);
-			ann7 = fp.GetControllerAssignedData().GetFlightStripAnnotation(6);
-			ann8 = fp.GetControllerAssignedData().GetFlightStripAnnotation(7);
-			ann9 = fp.GetControllerAssignedData().GetFlightStripAnnotation(8);
-		}
-
-		response->get_map()["radar"] = object_message::create();
-		response->get_map()["radar"]->get_map()["ssr"] = string_message::create(ssr);
-		response->get_map()["radar"]->get_map()["altitude"] = int_message::create(modec);
-		response->get_map()["radar"]->get_map()["vertical_speed"] = int_message::create(vs);
-		response->get_map()["radar"]->get_map()["ground_speed"] = int_message::create(rt.GetGS());
-		response->get_map()["radar"]->get_map()["pps"] = int_message::create(pps);
-		response->get_map()["radar"]->get_map()["radar_flags"] = int_message::create(rt.GetPosition().GetRadarFlags());
-		response->get_map()["radar"]->get_map()["track"] = int_message::create(rt.GetPosition().GetReportedHeadingTrueNorth());
-
-		response->get_map()["position"] = object_message::create();
-		response->get_map()["position"]->get_map()["lat"] = double_message::create(latitude);
-		response->get_map()["position"]->get_map()["long"] = double_message::create(longitude);
-
-		response->get_map()["internal"] = object_message::create();
-		response->get_map()["internal"]->get_map()["reported_gs"] = int_message::create(reportedGs);
-		response->get_map()["internal"]->get_map()["controller_tracking_state"] = int_message::create(trackingState);
-		response->get_map()["internal"]->get_map()["clearance_flag"] = bool_message::create(cleared);
-		response->get_map()["internal"]->get_map()["ground_status"] = string_message::create(groundStatus);
-		response->get_map()["internal"]->get_map()["next_cjs"] = string_message::create(nextCjs);
-		response->get_map()["internal"]->get_map()["corr_callsign"] = string_message::create(corrCallsign);
-		response->get_map()["internal"]->get_map()["assignedSquawk"] = string_message::create(assignedSquawk);
-		response->get_map()["internal"]->get_map()["eta"] = int_message::create(eta);
-		response->get_map()["internal"]->get_map()["etd"] = string_message::create(etd);
-		response->get_map()["internal"]->get_map()["atd"] = string_message::create(atd);
-		response->get_map()["internal"]->get_map()["sector_entry_time"] = int_message::create(sectorEntryTime);
-		response->get_map()["internal"]->get_map()["sector_exit_time"] = int_message::create(sectorExitTime);
-		response->get_map()["internal"]->get_map()["frequency"] = double_message::create(frequency);
-
-		response->get_map()["annotations"] = object_message::create();
-		response->get_map()["annotations"]->get_map()["0"] = string_message::create(ann1);
-		response->get_map()["annotations"]->get_map()["1"] = string_message::create(ann2);
-		response->get_map()["annotations"]->get_map()["2"] = string_message::create(ann3);
-		response->get_map()["annotations"]->get_map()["3"] = string_message::create(ann4);
-		response->get_map()["annotations"]->get_map()["4"] = string_message::create(ann5);
-		response->get_map()["annotations"]->get_map()["5"] = string_message::create(ann6);
-		response->get_map()["annotations"]->get_map()["6"] = string_message::create(ann7);
-		response->get_map()["annotations"]->get_map()["7"] = string_message::create(ann8);
-		response->get_map()["annotations"]->get_map()["8"] = string_message::create(ann9);
-
-		response->get_map()["mods"] = object_message::create();
-		response->get_map()["mods"]->get_map()["medevac"] = bool_message::create(MEDEVAC);
-		response->get_map()["mods"]->get_map()["rvsm"] = bool_message::create(RVSM);
-		response->get_map()["mods"]->get_map()["adsb"] = bool_message::create(ADSB);
-		response->get_map()["mods"]->get_map()["altitude_error"] = bool_message::create(altitudeError);
-		response->get_map()["mods"]->get_map()["rnav"] = bool_message::create(RNAV);
-		response->get_map()["mods"]->get_map()["text"] = string_message::create(commType);
-		response->get_map()["mods"]->get_map()["reached_altitude"] = bool_message::create(reachedAltitude);
-		response->get_map()["mods"]->get_map()["blink"] = bool_message::create(hoBlink);
-		response->get_map()["mods"]->get_map()["vfr"] = bool_message::create(isVfr);
-		response->get_map()["mods"]->get_map()["ident"] = bool_message::create(ident);
-		response->get_map()["mods"]->get_map()["correlated"] = bool_message::create(isCorrelated);
-		response->get_map()["mods"]->get_map()["trackedByMe"] = bool_message::create(isTrackedByMe);
-		response->get_map()["mods"]->get_map()["ram"] = bool_message::create(ram);
-
-		response->get_map()["general"] = object_message::create();
-		response->get_map()["general"]->get_map()["callsign"] = string_message::create(callsign);
-		response->get_map()["general"]->get_map()["wtc"] = string_message::create(wt);
-		response->get_map()["general"]->get_map()["handoff_cjs"] = string_message::create(hocjs);
-		response->get_map()["general"]->get_map()["cjs"] = string_message::create(cjs);
-		response->get_map()["general"]->get_map()["ac_type"] = string_message::create(acType);
-		response->get_map()["general"]->get_map()["destination"] = string_message::create(destination);
-		response->get_map()["general"]->get_map()["origin"] = string_message::create(origin);
-		response->get_map()["general"]->get_map()["type"] = int_message::create(tagType);
-		response->get_map()["general"]->get_map()["sfi"] = string_message::create(sfi);
-		response->get_map()["general"]->get_map()["origin_rwy"] = string_message::create(depRwy);
-		response->get_map()["general"]->get_map()["dest_rwy"] = string_message::create(arrRwy);
-		response->get_map()["general"]->get_map()["distance"] = int_message::create(distanceToDestination);
-		response->get_map()["general"]->get_map()["heading"] = int_message::create(assignedHeading);
-		response->get_map()["general"]->get_map()["route"] = string_message::create(ApiHelper::ToASCII(route));
-		response->get_map()["general"]->get_map()["remarks"] = string_message::create(remarks);
-
-		response->get_map()["altitude"] = object_message::create();
-		response->get_map()["altitude"]->get_map()["reported"] = string_message::create(reportedAltitude);
-		response->get_map()["altitude"]->get_map()["cleared"] = string_message::create(clearedAltitude);
-		response->get_map()["altitude"]->get_map()["filed"] = int_message::create(finalAltitude);
-		response->get_map()["altitude"]->get_map()["planned"] = int_message::create(plannedAlt);
-
-		response->get_map()["speed"] = object_message::create();
-		response->get_map()["speed"]->get_map()["estimated_mach"] = int_message::create(estimatedMach);
-		response->get_map()["speed"]->get_map()["estimated_speed"] = int_message::create(estimatedIas);
-		response->get_map()["speed"]->get_map()["filed"] = int_message::create(estimatedIas);
-		response->get_map()["speed"]->get_map()["assigned"] = string_message::create(assignedSpeed);
-
-		response->get_map()["points"] = pointsMessage;
-
-		response->get_map()["id"] = string_message::create(rt.GetSystemID());
-	}
-	catch (const std::exception& ex) {
-		const std::string errorMsg = "Radar Target Response Error: " + std::string(ex.what());
-		OutputDebugString(errorMsg.c_str());
-	}
-	catch (...) {
-		OutputDebugString("EXCDS Error: Failed radar target update");
 	}
 }
 
@@ -1986,10 +1515,13 @@ void MessageHandler::AppendFlightPlanEsTracking(EuroScopePlugIn::CFlightPlan fp,
 		nextCjs = ApiHelper::SafeString(nextController.GetPositionId());
 	}
 
+	const std::string handoffCjs = ApiHelper::SafeString(fp.GetHandoffTargetControllerId());
+
 	response->get_map()["es_tracking"] = object_message::create();
 	response->get_map()["es_tracking"]->get_map()["controller_tracking_state"] = int_message::create(fp.GetState());
 	response->get_map()["es_tracking"]->get_map()["tracking_controller"] = string_message::create(trackingCjs);
 	response->get_map()["es_tracking"]->get_map()["next_controller"] = string_message::create(nextCjs);
+	response->get_map()["es_tracking"]->get_map()["handoff_controller"] = string_message::create(handoffCjs);
 }
 
 void MessageHandler::EmitFlightPlanPatch(
@@ -2017,7 +1549,7 @@ void MessageHandler::EmitFlightPlanPatch(
 		response->get_map()["pushed_to"] = string_message::create(pushedTo);
 	}
 
-	CEXCDSBridge::GetInstance()->GetSocket()->emit(eventName, response);
+	CEXCDSBridge::EmitSafe(eventName, response);
 }
 
 void MessageHandler::PrepareRadarTargetPositionResponse(EuroScopePlugIn::CRadarTarget rt, message::ptr response)
@@ -2083,6 +1615,7 @@ void MessageHandler::PrepareRadarTargetPositionResponse(EuroScopePlugIn::CRadarT
 		response->get_map()["mods"] = object_message::create();
 		response->get_map()["mods"]->get_map()["correlated"] = bool_message::create(isCorrelated);
 		response->get_map()["mods"]->get_map()["ident"] = bool_message::create(rt.GetPosition().GetTransponderI());
+		response->get_map()["mods"]->get_map()["mode_c"] = bool_message::create(rt.GetPosition().GetTransponderC());
 	}
 	catch (...) {
 		OutputDebugString("EXCDS Error: PrepareRadarTargetPositionResponse failed");
@@ -2376,6 +1909,8 @@ bool MessageHandler::PrepareFlightPlanDataResponse(EuroScopePlugIn::CFlightPlan 
 			std::string nextCtrlr = "";
 			if (nextController.IsValid()) nextCtrlr = ApiHelper::SafeString(nextController.GetPositionId());
 			response->get_map()["controllerData"]->get_map()["next_controller"] = string_message::create(nextCtrlr);
+			response->get_map()["controllerData"]->get_map()["handoff_controller"] =
+				string_message::create(ApiHelper::SafeString(fp.GetHandoffTargetControllerId()));
 
 			double frequency = 199.998;
 			if (!trackingCjs.empty()) {
@@ -2445,7 +1980,8 @@ bool MessageHandler::PrepareFlightPlanDataResponse(EuroScopePlugIn::CFlightPlan 
 		response->get_map()["route"]->get_map()["destination"]->get_map()["distance"] = double_message::create(ApiHelper::SafeDouble(fp.GetDistanceToDestination()));
 		response->get_map()["route"]->get_map()["text"] = string_message::create(route);
 
-		if ((fp.GetState() > 0 || full || sendAll) && hasExtractedRoute) {
+		// Sector timing / points only on full sweeps and explicit requests (full=true).
+		if (full && hasExtractedRoute) {
 			EuroScopePlugIn::CPosition origin = fp.GetExtractedRoute().GetPointPosition(0);
 			EuroScopePlugIn::CPosition destination = fp.GetExtractedRoute().GetPointPosition(routePoints - 1);
 
@@ -2506,7 +2042,7 @@ bool MessageHandler::PrepareFlightPlanDataResponse(EuroScopePlugIn::CFlightPlan 
 		response->get_map()["estimates"]->get_map()["arrival_time"] = int_message::create(arrivalEstimateTime);
 		response->get_map()["estimates"]->get_map()["arrival_fix"] = string_message::create(arrivalEstimateName);
 
-		if ((fp.GetState() > 1 || full || sendAll) && routePoints > 0)
+		if (full && routePoints > 0)
 		{
 			sio::message::ptr pointsMessage = sio::array_message::create();
 
@@ -2545,29 +2081,6 @@ bool MessageHandler::PrepareFlightPlanDataResponse(EuroScopePlugIn::CFlightPlan 
 * ---------------------------
 */
 
-void MessageHandler::RequestDirectTo(sio::event& e)
-{
-	// Parse data from EXCDS
-	std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-	EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
-
-	// Init Response
-	message::ptr response = object_message::create();
-	response->get_map()["callsign"] = string_message::create(callsign);
-
-#if _DEBUG
-	CEXCDSBridge::GetInstance()->DisplayUserMessage("EXCDS Bridge [DEBUG]", "Data sent", std::string(std::string(fp.GetCallsign()) + " was sent.").c_str(), true, true, true, true, true);
-#endif
-
-	if (!fp.IsValid())
-	{
-		e.put_ack_message(NotModified(response, "Aircraft not found."));
-
-		CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot find aircraft.", "AC_NT_FND");
-		return;
-	}
-}
-
 /*
 * This is used to check if a callsign has a flight plan to modify, and we (the controller) are able to modify it.
 * Returns true if the flight plan is valid.
@@ -2582,8 +2095,7 @@ bool MessageHandler::FlightPlanChecks(EuroScopePlugIn::CFlightPlan fp, message::
 		// Does the flight plan exist?
 		if (!fp.IsValid())
 		{
-			e.put_ack_message(NotModified(response, "Flight plan not found."));
-
+			AckNotModifiedAndReject(e, response, "Flight plan not found.");
 			CEXCDSBridge::SendEuroscopeMessage(response->get_map()["callsign"]->get_string().c_str(), "Cannot modify.", "NO_FPLN");
 			return false;
 		}
@@ -2591,8 +2103,7 @@ bool MessageHandler::FlightPlanChecks(EuroScopePlugIn::CFlightPlan fp, message::
 		// Are we allowed to modify this aircraft?
 		if (!fp.GetTrackingControllerIsMe() && strlen(fp.GetTrackingControllerId()) != 0)
 		{
-			e.put_ack_message(NotModified(response, "Aircraft is being tracked by another controller."));
-
+			AckNotModifiedAndReject(e, response, "Aircraft is being tracked by another controller.");
 			CEXCDSBridge::SendEuroscopeMessage(response->get_map()["callsign"]->get_string().c_str(), "Cannot modify.", "ALREADY_TRACKED");
 			return false;
 		}
@@ -2614,6 +2125,28 @@ message::ptr MessageHandler::NotModified(message::ptr response, std::string reas
 	response->get_map()["reason"] = string_message::create(reason);
 
 	return response;
+}
+
+void MessageHandler::EmitBridgeCommandRejected(sio::event& e, const std::string& reason)
+{
+	message::ptr logPayload = object_message::create();
+	std::string callsign;
+	try {
+		callsign = e.get_message()->get_map()["callsign"]->get_string();
+	}
+	catch (...) {
+		callsign = "";
+	}
+	logPayload->get_map()["callsign"] = string_message::create(callsign);
+	logPayload->get_map()["event"] = string_message::create(e.get_name());
+	logPayload->get_map()["message"] = string_message::create(reason);
+	CEXCDSBridge::EmitSafe("BRIDGE_COMMAND_REJECTED", logPayload);
+}
+
+void MessageHandler::AckNotModifiedAndReject(sio::event& e, message::ptr response, const std::string& reason)
+{
+	e.put_ack_message(NotModified(response, reason));
+	EmitBridgeCommandRejected(e, reason);
 }
 
 /*
@@ -2923,74 +2456,5 @@ std::string MessageHandler::SquawkGenerator(std::string squawkPrefix)
 	}
 	catch (...) {
 		return "";
-	}
-}
-
-// From VATCANsitu
-void MessageHandler::SendKeyboardPresses(const std::vector<WORD>& message)
-{
-	if (message.empty()) {
-		return;
-	}
-
-	try {
-		std::vector<INPUT> vec;
-		vec.reserve(message.size() * 2); // Performance: Reserve capacity
-
-		for (const auto ch : message) {
-			INPUT input{};
-			input.type = INPUT_KEYBOARD;
-			input.ki.dwFlags = KEYEVENTF_SCANCODE;
-			input.ki.time = 0;
-			input.ki.wVk = 0;
-			input.ki.wScan = ch;
-			input.ki.dwExtraInfo = 1;
-			vec.push_back(input);
-
-			input.ki.dwFlags |= KEYEVENTF_KEYUP;
-			vec.push_back(input);
-		}
-
-		const UINT result = SendInput(static_cast<UINT>(vec.size()), vec.data(), sizeof(INPUT));
-		if (result != vec.size()) {
-			OutputDebugString("Warning: Not all keyboard inputs were sent successfully");
-		}
-	}
-	catch (const std::exception& ex) {
-		const std::string errorMsg = "Keyboard Press Error: " + std::string(ex.what());
-		OutputDebugString(errorMsg.c_str());
-	}
-}
-
-void MessageHandler::SendKeyboardString(const std::string& str)
-{
-	if (str.empty()) {
-		return;
-	}
-
-	try {
-		std::vector<INPUT> vec;
-		vec.reserve(str.length() * 2);
-
-		for (const unsigned char ch : str) {
-			INPUT input{};
-			input.type = INPUT_KEYBOARD;
-			input.ki.wVk = 0;
-			input.ki.wScan = static_cast<WORD>(ch);
-			input.ki.dwFlags = KEYEVENTF_UNICODE;
-			vec.push_back(input);
-
-			input.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-			vec.push_back(input);
-		}
-
-		const UINT result = SendInput(static_cast<UINT>(vec.size()), vec.data(), sizeof(INPUT));
-		if (result != vec.size()) {
-			OutputDebugString("Warning: Not all keyboard string inputs were sent successfully");
-		}
-	}
-	catch (const std::exception& ex) {
-		const std::string errorMsg = "Keyboard String Error: " + std::string(ex.what());
-		OutputDebugString(errorMsg.c_str());
 	}
 }

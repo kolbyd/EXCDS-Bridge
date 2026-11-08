@@ -12,7 +12,7 @@ The Bridge is written in C++ (language supported by EuroScope) using the EuroSco
 The socket.io protocol can be used in almost any programming language which makes it very accessable. This will allow other services
 to communicate with the bridge if they wish.
 
-For now, it uses `localhost` port `7500`. This will be configurable in the future.
+For now, it uses `localhost` port `7501` (VAATS hosts the Socket.IO server; the plugin connects as a client).
 
 ## Frontend
 Probably the most important part of this project is the actual program itself. Once a link is available, it will be put here.

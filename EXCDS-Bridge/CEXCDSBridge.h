@@ -5,20 +5,30 @@
 #include "Response/ExcdsResponse.h"
 #include "MessageHandler.h"
 
+#include <future>
+#include <memory>
+#include <mutex>
+#include <queue>
+#include <string>
+
 class CEXCDSBridge : public EuroScopePlugIn::CPlugIn
 {
 public:
+    using MessageHandlerFn = void (MessageHandler::*)(sio::event&);
+
     static CEXCDSBridge* GetInstance();
     static sio::socket::ptr GetSocket();
+    static bool IsSocketOpen();
+    static void EmitSafe(const std::string& eventName, sio::message::ptr payload);
     static void SendEuroscopeMessage(const char* callsign, const char* message, const char* id);
-    static void CEXCDSBridge::SendEuroscopeMessage(const char*, ExcdsResponseType);
+    static void SendEuroscopeMessage(const char*, ExcdsResponseType);
 
     CEXCDSBridge();
     virtual ~CEXCDSBridge();
 
     // Listens to EuroScope
     void OnFlightPlanFlightPlanDataUpdate(EuroScopePlugIn::CFlightPlan FlightPlan);
-    void OnFlightPlanFlightStripPushed(EuroScopePlugIn::CFlightPlan fp, const char* sSenderController);
+    void OnFlightPlanFlightStripPushed(EuroScopePlugIn::CFlightPlan fp, const char* sSenderController, const char* sTargetController) override;
     void OnFlightPlanControllerAssignedDataUpdate(EuroScopePlugIn::CFlightPlan FlightPlan, int DataType);
     void OnFlightPlanDisconnect(EuroScopePlugIn::CFlightPlan FlightPlan);
     void OnTimer(int Counter);
@@ -27,12 +37,28 @@ public:
         double Frequency,
         const char* sChatMessage);
     void OnCompilePrivateChat(const char* sSenderCallsign, const char* sReceiverCallsign, const char* sChatMessage);
-    void CEXCDSBridge::OnPlaneInformationUpdate(const char* sCallsign, const char* sLivery, const char* sPlaneType);
+    void OnPlaneInformationUpdate(const char* sCallsign, const char* sLivery, const char* sPlaneType);
     void OnControllerDisconnect(EuroScopePlugIn::CController controller);
+
 private:
+    struct PendingInboundCommand {
+        // Valid only while the Socket.IO handler is blocked in queue_inbound_command.
+        sio::event* event = nullptr;
+        MessageHandlerFn handler = nullptr;
+        std::shared_ptr<std::promise<void>> done;
+    };
+
     void bind_events();
     void ensure_socket_connected();
+    void bind_queued(sio::socket::ptr sock, const char* name, MessageHandlerFn handler);
+    void bind_direct(sio::socket::ptr sock, const char* name, MessageHandlerFn handler);
+    void queue_inbound_command(sio::event& e, MessageHandlerFn handler);
+    void drain_inbound_commands();
+    void emit_heartbeat(bool fullFlightPlans);
 
     MessageHandler _messageHandler;
     bool _eventsBound = false;
+
+    std::mutex _inboundMutex;
+    std::queue<PendingInboundCommand> _inboundQueue;
 };
