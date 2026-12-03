@@ -74,6 +74,10 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <VaatsPluginDir>C:\Users\Awesome O 4000\Documents\Coding\iidsv2\resources\plugin</VaatsPluginDir>
+    <VaatsPluginVersion>2.0.1</VaatsPluginVersion>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <LinkIncremental>true</LinkIncremental>
   </PropertyGroup>
@@ -164,6 +168,13 @@
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
+    <PostBuildEvent>
+      <Command>if not exist "$(VaatsPluginDir)" mkdir "$(VaatsPluginDir)"
+copy /Y "$(TargetPath)" "$(VaatsPluginDir)\EXCDS-Bridge.dll"
+echo $(VaatsPluginVersion)&gt;"$(VaatsPluginDir)\version.txt"
+</Command>
+      <Message>Copy EXCDS-Bridge.dll to VAATS resources/plugin</Message>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>

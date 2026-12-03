@@ -8,7 +8,7 @@
 #include "CEXCDSBridge.h"
 
 #define PLUGIN_NAME		"EXCDS Bridge"
-#define PLUGIN_VERSION	"1.1.5-beta"
+#define PLUGIN_VERSION	"2.0.1"
 #define PLUGIN_AUTHOR	"Kolby Dunning / Liam Shaw"
 #define PLUGIN_LICENSE	"Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)"
 
@@ -335,7 +335,8 @@ void CEXCDSBridge::OnFlightPlanFlightPlanDataUpdate(EuroScopePlugIn::CFlightPlan
 {
 	if (fp.GetState() == EuroScopePlugIn::FLIGHT_PLAN_STATE_NON_CONCERNED && !MessageHandler::SendsAllFlightPlans()) return;
 
-	MessageHandler::EmitFlightPlanPatch(fp, "FP_PLAN_UPDATE");
+	// Plan-data changes (route/dep/dest/etc.) can change extracted points — include them.
+	MessageHandler::EmitFlightPlanPatch(fp, "FP_PLAN_UPDATE", -1, nullptr, nullptr, true);
 }
 
 void CEXCDSBridge::OnFlightPlanFlightStripPushed(

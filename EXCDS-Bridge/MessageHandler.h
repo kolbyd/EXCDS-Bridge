@@ -42,7 +42,8 @@ public:
 	static bool SendsAllFlightPlans();
 	static void PrepareRadarTargetPositionResponse(EuroScopePlugIn::CRadarTarget rt, sio::message::ptr response);
 	static void AppendFlightPlanEsTracking(EuroScopePlugIn::CFlightPlan fp, sio::message::ptr response);
-	static void EmitFlightPlanPatch(EuroScopePlugIn::CFlightPlan fp, const char* eventName, int controllerDataType = -1, const char* pushedBy = nullptr, const char* pushedTo = nullptr);
+	// includePoints=true attaches extracted route points (use for FP_PLAN_UPDATE).
+	static void EmitFlightPlanPatch(EuroScopePlugIn::CFlightPlan fp, const char* eventName, int controllerDataType = -1, const char* pushedBy = nullptr, const char* pushedTo = nullptr, boolean includePoints = false);
 
 private:
 	bool FlightPlanChecks(EuroScopePlugIn::CFlightPlan fp, sio::message::ptr response, sio::event& e);

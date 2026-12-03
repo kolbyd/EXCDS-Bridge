@@ -565,7 +565,8 @@ void MessageHandler::UpdateRoute(sio::event& e)
 
 		fp.GetFlightPlanData().AmendFlightPlan();
 
-		EmitFlightPlanPatch(fp, "FP_PLAN_UPDATE");
+		// Include extracted route points so VAATS Display Route updates immediately.
+		EmitFlightPlanPatch(fp, "FP_PLAN_UPDATE", -1, nullptr, nullptr, true);
 		// Tell EXCDS the change is done
 		response->get_map()["modified"] = bool_message::create(true);
 		e.put_ack_message(response);
@@ -1423,7 +1424,7 @@ void MessageHandler::RequestAircraftByCallsign(sio::event& e)
 	try {
 		// Parse data from EXCDS
 		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
+		EuroScopePlugIn::CFlightPlan fp = ResolveFlightPlanByCallsign(callsign);
 
 		OutputDebugString(callsign.c_str());
 		OutputDebugString("-test\n");
@@ -1435,7 +1436,18 @@ void MessageHandler::RequestAircraftByCallsign(sio::event& e)
 		if (!fp.IsValid())
 		{
 			CEXCDSBridge::SendEuroscopeMessage(callsign.c_str(), "Cannot find aircraft.", "AC_NT_FND");
+			// Emit a definitive miss so VAATS can clear pending search UI
+			// instead of waiting forever for a strip that will never arrive.
+			response->get_map()["success"] = bool_message::create(false);
+			response->get_map()["error"] = string_message::create("AC_NT_FND");
+			CEXCDSBridge::EmitSafe("SEND_FP_DATA", response);
 			return;
+		}
+
+		// Prefer the FP's real callsign when correlate fallback resolved a different key.
+		const std::string resolvedCallsign = ApiHelper::SafeString(fp.GetCallsign());
+		if (!resolvedCallsign.empty()) {
+			response->get_map()["callsign"] = string_message::create(resolvedCallsign);
 		}
 
 		const bool prepared = MessageHandler::PrepareFlightPlanDataResponse(fp, response, true);
@@ -1529,12 +1541,13 @@ void MessageHandler::EmitFlightPlanPatch(
 	const char* eventName,
 	int controllerDataType,
 	const char* pushedBy,
-	const char* pushedTo)
+	const char* pushedTo,
+	boolean includePoints)
 {
 	if (!fp.IsValid()) return;
 
 	sio::message::ptr response = sio::object_message::create();
-	if (!PrepareFlightPlanDataResponse(fp, response, false)) {
+	if (!PrepareFlightPlanDataResponse(fp, response, includePoints)) {
 		return;
 	}
 	AppendFlightPlanEsTracking(fp, response);
