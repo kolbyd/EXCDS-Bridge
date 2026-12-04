@@ -5,7 +5,6 @@
 #include "Response/ExcdsResponse.h"
 #include "MessageHandler.h"
 
-#include <future>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -42,10 +41,9 @@ public:
 
 private:
     struct PendingInboundCommand {
-        // Valid only while the Socket.IO handler is blocked in queue_inbound_command.
-        sio::event* event = nullptr;
+        // Owned copy so the Socket.IO thread can return immediately (deferred ack).
+        std::shared_ptr<sio::event> event;
         MessageHandlerFn handler = nullptr;
-        std::shared_ptr<std::promise<void>> done;
     };
 
     void bind_events();

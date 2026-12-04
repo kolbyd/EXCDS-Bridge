@@ -8,7 +8,7 @@
 #include "CEXCDSBridge.h"
 
 #define PLUGIN_NAME		"EXCDS Bridge"
-#define PLUGIN_VERSION	"2.0.7"
+#define PLUGIN_VERSION	"2.0.9"
 #define PLUGIN_AUTHOR	"Kolby Dunning / Liam Shaw"
 #define PLUGIN_LICENSE	"Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)"
 
@@ -77,10 +77,6 @@ CEXCDSBridge::~CEXCDSBridge()
 	{
 		std::lock_guard<std::mutex> lock(_inboundMutex);
 		while (!_inboundQueue.empty()) {
-			auto& cmd = _inboundQueue.front();
-			if (cmd.done) {
-				try { cmd.done->set_value(); } catch (...) {}
-			}
 			_inboundQueue.pop();
 		}
 	}
@@ -115,17 +111,15 @@ void CEXCDSBridge::bind_direct(sio::socket::ptr sock, const char* name, MessageH
 
 void CEXCDSBridge::queue_inbound_command(sio::event& e, MessageHandlerFn handler)
 {
-	// Block the Socket.IO thread until OnTimer drains this command so `e` stays
-	// alive for put_ack_message inside MessageHandler.
-	auto done = std::make_shared<std::promise<void>>();
-	auto future = done->get_future();
+	// Defer the Socket.IO ack and return immediately so the IO thread can keep
+	// receiving. OnTimer drains the whole batch in one tick (~1 command/sec before).
+	e.defer_ack();
+	auto owned = std::make_shared<sio::event>(e);
 
 	{
 		std::lock_guard<std::mutex> lock(_inboundMutex);
-		_inboundQueue.push(PendingInboundCommand{ &e, handler, done });
+		_inboundQueue.push(PendingInboundCommand{ std::move(owned), handler });
 	}
-
-	future.wait();
 }
 
 void CEXCDSBridge::drain_inbound_commands()
@@ -135,6 +129,8 @@ void CEXCDSBridge::drain_inbound_commands()
 		std::lock_guard<std::mutex> lock(_inboundMutex);
 		batch.swap(_inboundQueue);
 	}
+
+	sio::socket::ptr sock = IsSocketOpen() ? GetSocket() : sio::socket::ptr();
 
 	while (!batch.empty()) {
 		PendingInboundCommand cmd = std::move(batch.front());
@@ -149,8 +145,13 @@ void CEXCDSBridge::drain_inbound_commands()
 			OutputDebugString("EXCDS Bridge: queued handler exception\n");
 		}
 
-		if (cmd.done) {
-			try { cmd.done->set_value(); } catch (...) {}
+		if (sock && cmd.event) {
+			try {
+				sock->complete_ack(*cmd.event);
+			}
+			catch (...) {
+				OutputDebugString("EXCDS Bridge: deferred ack failed\n");
+			}
 		}
 	}
 }
