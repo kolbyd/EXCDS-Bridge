@@ -8,7 +8,7 @@
 #include "CEXCDSBridge.h"
 
 #define PLUGIN_NAME		"EXCDS Bridge"
-#define PLUGIN_VERSION	"2.0.9"
+#define PLUGIN_VERSION	"2.0.10"
 #define PLUGIN_AUTHOR	"Kolby Dunning / Liam Shaw"
 #define PLUGIN_LICENSE	"Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)"
 
