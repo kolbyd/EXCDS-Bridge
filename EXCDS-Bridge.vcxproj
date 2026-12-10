@@ -76,7 +76,7 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <VaatsPluginDir>C:\Users\Awesome O 4000\Documents\Coding\iidsv2\resources\plugin</VaatsPluginDir>
-    <VaatsPluginVersion>2.1.0</VaatsPluginVersion>
+    <VaatsPluginVersion>2.2.0</VaatsPluginVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <LinkIncremental>true</LinkIncremental>
