@@ -43,14 +43,16 @@ jobs:
 
           # VS 2026 ships the v143 compiler, but MFC for that toolset is a separate component.
           # Latest-MSVC ATL/MFC does not satisfy PlatformToolset v143.
-          $params = @(
-            'modify',
-            '--installPath', $installPath,
-            '--add', 'Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC',
-            '--quiet', '--norestart', '--force'
-          )
+          # Start-Process joins array args without quoting, which splits "C:\Program Files\...".
+          $argLine = "modify --installPath `"$installPath`" --add Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC --quiet --norestart --force"
           Write-Host "Adding v143 MFC to $installPath"
-          $p = Start-Process -FilePath $setup -ArgumentList $params -Wait -PassThru
+          $p = Start-Process -FilePath $setup -ArgumentList $argLine -Wait -PassThru
+          $deadline = (Get-Date).AddMinutes(20)
+          while ((Get-Date) -lt $deadline) {
+            $busy = Get-Process -Name setup, vs_installer, vs_installershell, VSInstallerElevationService -ErrorAction SilentlyContinue
+            if (-not $busy) { break }
+            Start-Sleep -Seconds 5
+          }
           if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
             Get-ChildItem "$env:TEMP\dd_*.log" -ErrorAction SilentlyContinue |
               Sort-Object LastWriteTime -Descending |
