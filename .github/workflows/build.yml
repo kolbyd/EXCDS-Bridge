@@ -47,7 +47,7 @@ jobs:
             'modify',
             '--installPath', $installPath,
             '--add', 'Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC',
-            '--quiet', '--wait', '--norestart', '--force'
+            '--quiet', '--norestart', '--force'
           )
           Write-Host "Adding v143 MFC to $installPath"
           $p = Start-Process -FilePath $setup -ArgumentList $params -Wait -PassThru
