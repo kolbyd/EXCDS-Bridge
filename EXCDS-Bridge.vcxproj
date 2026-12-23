@@ -255,6 +255,7 @@ echo $(VaatsPluginVersion)&gt;"$(VaatsPluginDir)\version.txt"
     <ResourceCompile Include="EXCDS-Bridge.rc" />
   </ItemGroup>
   <Target Name="PrepareSentryNative" BeforeTargets="ClCompile">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)scripts\apply-socketio-patch.ps1&quot;" />
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)scripts\write-sentry-dsn.ps1&quot;" />
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)scripts\build-sentry-native.ps1&quot; -Platform $(Platform)" />
   </Target>

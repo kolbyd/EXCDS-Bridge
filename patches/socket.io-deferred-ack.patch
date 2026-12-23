@@ -1,0 +1,135 @@
+diff --git a/src/sio_socket.cpp b/src/sio_socket.cpp
+index f89429f..f3e3b80 100644
+--- a/src/sio_socket.cpp
++++ b/src/sio_socket.cpp
+@@ -74,13 +74,36 @@ namespace sio
+         if(m_need_ack)
+             m_ack_message = std::move(ack_message);
+     }
++
++    void event::defer_ack()
++    {
++        if (m_need_ack)
++            m_ack_deferred = true;
++    }
++
++    bool event::is_ack_deferred() const
++    {
++        return m_ack_deferred;
++    }
++
++    void event::set_ack_id(int id)
++    {
++        m_ack_id = id;
++    }
++
++    int event::get_ack_id() const
++    {
++        return m_ack_id;
++    }
+     
+     inline
+     event::event(std::string const& nsp,std::string const& name,message::list&& messages,bool need_ack):
+         m_nsp(nsp),
+         m_name(name),
+         m_messages(std::move(messages)),
+-        m_need_ack(need_ack)
++        m_need_ack(need_ack),
++        m_ack_id(-1),
++        m_ack_deferred(false)
+     {
+     }
+ 
+@@ -89,7 +112,9 @@ namespace sio
+         m_nsp(nsp),
+         m_name(name),
+         m_messages(messages),
+-        m_need_ack(need_ack)
++        m_need_ack(need_ack),
++        m_ack_id(-1),
++        m_ack_deferred(false)
+     {
+     }
+     
+@@ -138,6 +163,8 @@ namespace sio
+         void close();
+         
+         void emit(std::string const& name, message::list const& msglist, std::function<void (message::list const&)> const& ack);
++
++        void ack(int msgId,string const& name,message::list const& ack_message);
+         
+         std::string const& get_namespace() const {return m_nsp;}
+         
+@@ -161,8 +188,6 @@ namespace sio
+         
+         event_listener get_bind_listener_locked(string const& event);
+         
+-        void ack(int msgId,string const& name,message::list const& ack_message);
+-        
+         void timeout_connection(const asio::error_code &ec);
+         
+         void send_connect();
+@@ -457,10 +482,12 @@ namespace sio
+     {
+         bool needAck = msgId >= 0;
+         event ev = event_adapter::create_event(nsp,name, std::move(message),needAck);
++        if (needAck)
++            ev.set_ack_id(msgId);
+         event_listener func = this->get_bind_listener_locked(name);
+         if(func)func(ev);
+         if (m_event_listener) m_event_listener(ev);
+-        if(needAck)
++        if(needAck && !ev.is_ack_deferred())
+         {
+             this->ack(msgId, name, ev.get_ack_message());
+         }
+@@ -601,6 +628,13 @@ namespace sio
+     {
+         m_impl->emit(name, msglist,ack);
+     }
++
++    void socket::complete_ack(event& e)
++    {
++        if (!e.need_ack() || !e.is_ack_deferred() || e.get_ack_id() < 0)
++            return;
++        m_impl->ack(e.get_ack_id(), e.get_name(), e.get_ack_message());
++    }
+     
+     std::string const& socket::get_namespace() const
+     {
+diff --git a/src/sio_socket.h b/src/sio_socket.h
+index 9e2e529..b9e2d61 100644
+--- a/src/sio_socket.h
++++ b/src/sio_socket.h
+@@ -22,6 +22,12 @@ namespace sio
+         void put_ack_message(message::list const& ack_message);
+         
+         message::list const& get_ack_message() const;
++
++        /** Keep the Socket.IO ack open after the listener returns (process later on another thread). */
++        void defer_ack();
++        bool is_ack_deferred() const;
++        void set_ack_id(int id);
++        int get_ack_id() const;
+         
+     protected:
+         event(std::string const& nsp,std::string const& name,message::list const& messages,bool need_ack);
+@@ -35,6 +41,8 @@ namespace sio
+         const message::list m_messages;
+         const bool m_need_ack;
+         message::list m_ack_message;
++        int m_ack_id = -1;
++        bool m_ack_deferred = false;
+         
+         friend class event_adapter;
+     };
+@@ -75,6 +83,9 @@ namespace sio
+         void off_error();
+ 
+         void emit(std::string const& name, message::list const& msglist = nullptr, std::function<void (message::list const&)> const& ack = nullptr);
++
++        /** Send a previously deferred event acknowledgement (see event::defer_ack). */
++        void complete_ack(event& e);
+         
+         std::string const& get_namespace() const;
+         

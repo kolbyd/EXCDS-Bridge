@@ -14,7 +14,7 @@ to communicate with the bridge if they wish.
 
 It uses loopback `127.0.0.1` port `7501`. VAATS hosts the Socket.IO server and writes a handshake token to `%APPDATA%\VAATS\excds-bridge.token`. The plugin reads that token and sends it as Socket.IO auth. Plugin version `2.3.0` must match VAATS `2.3.0`.
 
-Unexpected plugin failures are also reported to Sentry project `vaats` when the DLL is built with `SENTRY_DSN`. The plugin does not install a crash handler inside EuroScope. Local failures still go to `%APPDATA%\VAATS\excds-bridge.log`. Release Win32 builds need CMake so `scripts/build-sentry-native.ps1` can compile the static Sentry Native library.
+Unexpected plugin failures are also reported to Sentry project `vaats` when the DLL is built with `SENTRY_DSN`. The plugin does not install a crash handler inside EuroScope. Local failures still go to `%APPDATA%\VAATS\excds-bridge.log`. Release Win32 builds need CMake so `scripts/build-sentry-native.ps1` can compile the static Sentry Native library. The build also applies `patches/socket.io-deferred-ack.patch` so inbound commands can acknowledge after they run on the EuroScope thread.
 
 ## Frontend
 Probably the most important part of this project is the actual program itself. Once a link is available, it will be put here.

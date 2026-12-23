@@ -15,6 +15,10 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v2
 
+      - name: Apply Socket.IO deferred-ack patch
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/apply-socketio-patch.ps1
+
       - name: Install v143 MFC
         shell: pwsh
         run: |
