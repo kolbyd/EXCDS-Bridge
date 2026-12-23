@@ -9,6 +9,7 @@
 #include <mutex>
 #include <queue>
 #include <string>
+#include <Windows.h>
 
 class CEXCDSBridge : public EuroScopePlugIn::CPlugIn
 {
@@ -24,6 +25,8 @@ public:
 
     CEXCDSBridge();
     virtual ~CEXCDSBridge();
+
+    void Shutdown();
 
     // Listens to EuroScope
     void OnFlightPlanFlightPlanDataUpdate(EuroScopePlugIn::CFlightPlan FlightPlan);
@@ -41,7 +44,6 @@ public:
 
 private:
     struct PendingInboundCommand {
-        // Owned copy so the Socket.IO thread can return immediately (deferred ack).
         std::shared_ptr<sio::event> event;
         MessageHandlerFn handler = nullptr;
     };
@@ -49,13 +51,18 @@ private:
     void bind_events();
     void ensure_socket_connected();
     void bind_queued(sio::socket::ptr sock, const char* name, MessageHandlerFn handler);
-    void bind_direct(sio::socket::ptr sock, const char* name, MessageHandlerFn handler);
     void queue_inbound_command(sio::event& e, MessageHandlerFn handler);
     void drain_inbound_commands();
     void emit_heartbeat(bool fullFlightPlans);
+    void create_marshal_window();
+    void destroy_marshal_window();
+    void reject_inbound(sio::event& e, const std::string& reason);
+    static LRESULT CALLBACK MarshalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     MessageHandler _messageHandler;
     bool _eventsBound = false;
+    bool _shutdown = false;
+    HWND _marshalHwnd = nullptr;
 
     std::mutex _inboundMutex;
     std::queue<PendingInboundCommand> _inboundQueue;

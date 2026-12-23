@@ -449,3 +449,7 @@ euroscope_sector_providers.txt
 version.txt
 situWx/*
 .sentry-native/*
+third_party/sentry-native/
+third_party/sentry-build-*/
+EXCDS-Bridge/sentry_dsn.h
+plugin-out/

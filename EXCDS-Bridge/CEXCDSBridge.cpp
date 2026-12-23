@@ -2,13 +2,16 @@
 
 #include <afxsock.h>
 #include <iostream>
+#include <map>
 #include <string>
 #include "stdio.h"
 #include "MessageHandler.h"
 #include "CEXCDSBridge.h"
+#include "PluginLog.h"
+#include "PluginSentry.h"
 
 #define PLUGIN_NAME		"EXCDS Bridge"
-#define PLUGIN_VERSION	"2.2.0"
+#define PLUGIN_VERSION	"2.3.0"
 #define PLUGIN_AUTHOR	"Kolby Dunning / Liam Shaw"
 #define PLUGIN_LICENSE	"Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)"
 
@@ -18,6 +21,9 @@ const std::string BRIDGE_PORT = "7501";
 constexpr int BRIDGE_HEARTBEAT_SECONDS = 5;
 /** Full FP payload with route points */
 constexpr int BRIDGE_FP_FULL_SWEEP_SECONDS = 30;
+constexpr size_t MAX_INBOUND_QUEUE = 256;
+constexpr UINT WM_EXCDS_DRAIN = WM_APP + 41;
+constexpr wchar_t MARSHAL_CLASS[] = L"EXCDSBridgeMarshal";
 // The socket connection between the EXCDS program and EuroScope
 sio::client socketClient;
 
@@ -53,26 +59,48 @@ CEXCDSBridge::CEXCDSBridge() :
 		_eventsBound = false;
 	});
 
+	create_marshal_window();
 	ensure_socket_connected();
 }
 
 void CEXCDSBridge::ensure_socket_connected()
 {
-	if (socketClient.opened()) {
+	if (_shutdown || socketClient.opened()) {
+		return;
+	}
+
+	const std::string token = PluginLog::ReadHandshakeToken();
+	if (token.empty()) {
+		PluginLog::Write("handshake token missing; waiting for VAATS");
 		return;
 	}
 
 	try {
-		socketClient.connect(BRIDGE_HOST + ":" + BRIDGE_PORT);
+		sio::message::ptr auth = sio::object_message::create();
+		auth->get_map()["token"] = sio::string_message::create(token);
+		socketClient.connect(
+			BRIDGE_HOST + ":" + BRIDGE_PORT,
+			std::map<std::string, std::string>{},
+			auth
+		);
 	}
 	catch (...) {
-		OutputDebugString("EXCDS Bridge: failed to connect to VAATS\n");
+		PluginLog::Write("failed to connect to VAATS");
 	}
 }
 
 CEXCDSBridge::~CEXCDSBridge()
 {
+	Shutdown();
+}
+
+void CEXCDSBridge::Shutdown()
+{
 	AFX_MANAGE_STATE(AfxGetStaticModuleState());
+	if (_shutdown) {
+		return;
+	}
+	_shutdown = true;
 
 	{
 		std::lock_guard<std::mutex> lock(_inboundMutex);
@@ -83,11 +111,25 @@ CEXCDSBridge::~CEXCDSBridge()
 
 	sio::socket::ptr sock = socketClient.socket();
 	if (sock) {
-		sock->emit("CONNECTED", sio::message::list("false"));
-		sock->off_all();
+		try {
+			sock->emit("CONNECTED", sio::message::list("false"));
+			sock->off_all();
+		}
+		catch (...) {
+		}
 	}
 	_eventsBound = false;
-	socketClient.close();
+	try {
+		socketClient.sync_close();
+	}
+	catch (...) {
+		socketClient.close();
+	}
+	destroy_marshal_window();
+	if (instance == this) {
+		instance = nullptr;
+	}
+	PluginLog::Write("plugin shutdown complete");
 }
 
 void CEXCDSBridge::bind_queued(sio::socket::ptr sock, const char* name, MessageHandlerFn handler)
@@ -97,28 +139,43 @@ void CEXCDSBridge::bind_queued(sio::socket::ptr sock, const char* name, MessageH
 	});
 }
 
-void CEXCDSBridge::bind_direct(sio::socket::ptr sock, const char* name, MessageHandlerFn handler)
+void CEXCDSBridge::reject_inbound(sio::event& e, const std::string& reason)
 {
-	sock->on(name, [this, handler](sio::event& e) {
-		try {
-			(_messageHandler.*handler)(e);
-		}
-		catch (...) {
-			OutputDebugString("EXCDS Bridge: direct handler exception\n");
-		}
-	});
+	PluginLog::Write(reason);
+	try {
+		auto response = sio::object_message::create();
+		response->get_map()["modified"] = sio::bool_message::create(false);
+		response->get_map()["reason"] = sio::string_message::create(reason);
+		e.put_ack_message(response);
+	}
+	catch (...) {
+	}
 }
 
 void CEXCDSBridge::queue_inbound_command(sio::event& e, MessageHandlerFn handler)
 {
-	// Defer the Socket.IO ack and return immediately so the IO thread can keep
-	// receiving. OnTimer drains the whole batch in one tick (~1 command/sec before).
 	e.defer_ack();
 	auto owned = std::make_shared<sio::event>(e);
 
 	{
 		std::lock_guard<std::mutex> lock(_inboundMutex);
+		if (_inboundQueue.size() >= MAX_INBOUND_QUEUE) {
+			reject_inbound(*owned, "inbound command queue full");
+			sio::socket::ptr sock = IsSocketOpen() ? GetSocket() : sio::socket::ptr();
+			if (sock) {
+				try {
+					sock->complete_ack(*owned);
+				}
+				catch (...) {
+				}
+			}
+			return;
+		}
 		_inboundQueue.push(PendingInboundCommand{ std::move(owned), handler });
+	}
+
+	if (_marshalHwnd) {
+		PostMessage(_marshalHwnd, WM_EXCDS_DRAIN, 0, 0);
 	}
 }
 
@@ -138,11 +195,21 @@ void CEXCDSBridge::drain_inbound_commands()
 
 		try {
 			if (cmd.event && cmd.handler) {
-				(_messageHandler.*(cmd.handler))(*cmd.event);
+				sio::message::ptr payload = cmd.event->get_message();
+				if (!payload || payload->get_flag() != sio::message::flag_object) {
+					reject_inbound(*cmd.event, "command payload must be an object");
+				}
+				else {
+					(_messageHandler.*(cmd.handler))(*cmd.event);
+				}
 			}
 		}
 		catch (...) {
-			OutputDebugString("EXCDS Bridge: queued handler exception\n");
+			PluginLog::Write("queued handler exception");
+			PluginSentry::CaptureMessage("queued handler exception");
+			if (cmd.event) {
+				reject_inbound(*cmd.event, "queued handler exception");
+			}
 		}
 
 		if (sock && cmd.event) {
@@ -194,16 +261,13 @@ void CEXCDSBridge::bind_events()
 	bind_queued(sock, "REQUEST_FP_DATA_CALLSIGN", &MessageHandler::RequestAircraftByCallsign);
 	bind_queued(sock, "REQUEST_FP_DATA_DESTINATION", &MessageHandler::RequestAircraftByDestination);
 
-	// Tracking / handoff must run immediately — OnTimer queue can delay or stall StartTracking.
-	bind_direct(sock, "UPDATE_TRACKING_STATUS", &MessageHandler::UpdateTrackingStatus);
-	bind_direct(sock, "HANDOFF_TARGET", &MessageHandler::HandoffTarget);
-	bind_direct(sock, "REFUSE_HANDOFF", &MessageHandler::RefuseHandoff);
-	bind_direct(sock, "ACCEPT_HANDOFF", &MessageHandler::AcceptHandoff);
-
-	// Keyboard automation stays on the socket thread (SendInput + Sleep); mutex serializes.
-	bind_direct(sock, "SEND_PDC", &MessageHandler::SendPDC);
-	bind_direct(sock, "SEND_RAW_MESSAGE", &MessageHandler::SendRawTextMessage);
-	bind_direct(sock, "SEND_FREQ_MESSAGE", &MessageHandler::SendFrequencyMessage);
+	bind_queued(sock, "UPDATE_TRACKING_STATUS", &MessageHandler::UpdateTrackingStatus);
+	bind_queued(sock, "HANDOFF_TARGET", &MessageHandler::HandoffTarget);
+	bind_queued(sock, "REFUSE_HANDOFF", &MessageHandler::RefuseHandoff);
+	bind_queued(sock, "ACCEPT_HANDOFF", &MessageHandler::AcceptHandoff);
+	bind_queued(sock, "SEND_PDC", &MessageHandler::SendPDC);
+	bind_queued(sock, "SEND_RAW_MESSAGE", &MessageHandler::SendRawTextMessage);
+	bind_queued(sock, "SEND_FREQ_MESSAGE", &MessageHandler::SendFrequencyMessage);
 
 	_eventsBound = true;
 }
@@ -303,9 +367,62 @@ void CEXCDSBridge::emit_heartbeat(bool fullFlightPlans)
 	EmitSafe("MASS_SEND_RT_DATA", validRts);
 }
 
+LRESULT CALLBACK CEXCDSBridge::MarshalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+	if (msg == WM_EXCDS_DRAIN) {
+		CEXCDSBridge* bridge = reinterpret_cast<CEXCDSBridge*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+		if (bridge) {
+			bridge->drain_inbound_commands();
+		}
+		return 0;
+	}
+	return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
+void CEXCDSBridge::create_marshal_window()
+{
+	WNDCLASSW wc{};
+	wc.lpfnWndProc = MarshalWndProc;
+	wc.hInstance = AfxGetInstanceHandle();
+	wc.lpszClassName = MARSHAL_CLASS;
+	RegisterClassW(&wc);
+
+	_marshalHwnd = CreateWindowExW(
+		0,
+		MARSHAL_CLASS,
+		L"",
+		0,
+		0,
+		0,
+		0,
+		0,
+		HWND_MESSAGE,
+		nullptr,
+		wc.hInstance,
+		nullptr
+	);
+	if (_marshalHwnd) {
+		SetWindowLongPtr(_marshalHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+	}
+	else {
+		PluginLog::Write("failed to create marshal window");
+		PluginSentry::CaptureMessage("failed to create marshal window");
+	}
+}
+
+void CEXCDSBridge::destroy_marshal_window()
+{
+	if (_marshalHwnd) {
+		DestroyWindow(_marshalHwnd);
+		_marshalHwnd = nullptr;
+	}
+}
+
 void CEXCDSBridge::OnTimer(int counter)
 {
-	// Always drain inbound Socket.IO commands onto the EuroScope plugin thread.
+	if (_shutdown) {
+		return;
+	}
 	drain_inbound_commands();
 
 	ensure_socket_connected();
@@ -466,6 +583,7 @@ void CEXCDSBridge::EmitSafe(const std::string& eventName, sio::message::ptr payl
 		sock->emit(eventName, payload);
 	}
 	catch (...) {
-		OutputDebugString(("EXCDS Bridge: emit failed for " + eventName + "\n").c_str());
+		PluginLog::Write("emit failed for " + eventName);
+		PluginSentry::CaptureMessage("emit failed for " + eventName);
 	}
 }

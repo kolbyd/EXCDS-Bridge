@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  win32:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build Release Win32
+        env:
+          SENTRY_DSN: https://b285e4227ec34f065b7dafecc697f1ea@o4512648604418048.ingest.us.sentry.io/4512648669560832
+        run: msbuild EXCDS-Bridge.sln /m /p:Configuration=Release /p:Platform=x86
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: AircraftInfoParser tests
+        shell: cmd
+        run: |
+          cl /nologo /EHsc /std:c++17 /I. EXCDS-Bridge\AircraftInfoParser.cpp EXCDS-Bridge\AircraftInfoParser_test.cpp /Fe:AircraftInfoParser_test.exe
+          AircraftInfoParser_test.exe
+
+      - name: Upload EXCDS-Bridge PDB
+        if: github.event_name == 'push'
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: scudrunnin
+          SENTRY_PROJECT: vaats
+        shell: pwsh
+        run: |
+          if (-not $env:SENTRY_AUTH_TOKEN) {
+            Write-Host "SENTRY_AUTH_TOKEN is unset; skipping PDB upload"
+            exit 0
+          }
+          $pdb = Get-ChildItem -Recurse -Filter EXCDS-Bridge.pdb | Where-Object { $_.FullName -match '\\Release\\' } | Select-Object -First 1
+          if (-not $pdb) { throw "EXCDS-Bridge.pdb was not produced" }
+          npx --yes @sentry/cli releases new "excds-bridge@2.3.0" --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT
+          npx --yes @sentry/cli debug-files upload --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT --include-sources $pdb.FullName
+          npx --yes @sentry/cli releases finalize "excds-bridge@2.3.0" --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT

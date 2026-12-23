@@ -19,6 +19,7 @@
 #include "KeyboardBridge.h"
 
 #include "MessageHandler.h"
+#include "PluginSentry.h"
 
 using namespace sio;
 
@@ -60,6 +61,7 @@ void MessageHandler::UpdatePositions(sio::event& e)
 	catch (const std::exception& ex) {
 		const std::string errorMsg = "Failed to update positions: " + std::string(ex.what());
 		OutputDebugString(errorMsg.c_str());
+		PluginSentry::CaptureMessage(errorMsg);
 		try {
 			auto response = object_message::create();
 			AckNotModifiedAndReject(e, response, errorMsg);
@@ -112,6 +114,7 @@ void MessageHandler::SendPDC(sio::event& e)
 		const std::string errorMsg = "PDC Error: " + std::string(ex.what());
 		CEXCDSBridge::SendEuroscopeMessage("PDC WARNING", errorMsg.c_str(), "UNKNOWN");
 		OutputDebugString(errorMsg.c_str());
+		PluginSentry::CaptureMessage(errorMsg);
 		try {
 			auto response = object_message::create();
 			AckNotModifiedAndReject(e, response, errorMsg);
@@ -150,6 +153,7 @@ void MessageHandler::SendFrequencyMessage(sio::event& e)
 		const std::string errorMsg = "Frequency Message Error: " + std::string(ex.what());
 		CEXCDSBridge::SendEuroscopeMessage("PDC WARNING", errorMsg.c_str(), "UNKNOWN");
 		OutputDebugString(errorMsg.c_str());
+		PluginSentry::CaptureMessage(errorMsg);
 		try {
 			auto response = object_message::create();
 			AckNotModifiedAndReject(e, response, errorMsg);
@@ -184,6 +188,7 @@ void MessageHandler::SendRawTextMessage(sio::event& e)
 		const std::string errorMsg = "Raw Text Message Error: " + std::string(ex.what());
 		CEXCDSBridge::SendEuroscopeMessage("PDC WARNING", errorMsg.c_str(), "UNKNOWN");
 		OutputDebugString(errorMsg.c_str());
+		PluginSentry::CaptureMessage(errorMsg);
 		try {
 			auto response = object_message::create();
 			AckNotModifiedAndReject(e, response, errorMsg);
@@ -227,6 +232,7 @@ void MessageHandler::HandoffTarget(sio::event& e)
 	catch (const std::exception& ex) {
 		const std::string errorMsg = "Handoff Error: " + std::string(ex.what());
 		OutputDebugString(errorMsg.c_str());
+		PluginSentry::CaptureMessage(errorMsg);
 	}
 }
 
@@ -1365,7 +1371,8 @@ void MessageHandler::SyncAnnotations(sio::event& e)
 		e.put_ack_message(response);
     } catch (const std::exception& ex) {  
         const std::string errorMsg = "Failed to sync annotations: " + std::string(ex.what());  
-        OutputDebugString(errorMsg.c_str());  
+        OutputDebugString(errorMsg.c_str());
+        PluginSentry::CaptureMessage(errorMsg);  
     } catch (...) {  
         OutputDebugString("Failed to sync annotations: Unknown error");  
     }  
@@ -2077,9 +2084,11 @@ bool MessageHandler::PrepareFlightPlanDataResponse(EuroScopePlugIn::CFlightPlan 
 		return true;
 	}
 	catch (const std::exception& e) {
+		PluginSentry::CaptureMessage(std::string("FP serialize failed: ") + e.what());
 		return markFailure(e.what());
 	}
 	catch (...) {
+		PluginSentry::CaptureMessage("FP_SERIALIZE_FAILED");
 		return markFailure("FP_SERIALIZE_FAILED");
 	}
 }

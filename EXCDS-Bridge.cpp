@@ -4,6 +4,7 @@
 #include "framework.h"
 #include "EXCDS-Bridge.h"
 #include ".\EXCDS-Bridge\CEXCDSBridge.h"
+#include ".\EXCDS-Bridge\PluginSentry.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -38,12 +39,18 @@ EuroScopePlugIn::CPlugIn* pMyPlugIn = nullptr;
 
 void __declspec (dllexport) EuroScopePlugInInit(EuroScopePlugIn::CPlugIn** ppPlugInInstance)
 {
+	PluginSentry::Init();
 	*ppPlugInInstance = pMyPlugIn = new CEXCDSBridge();
 }
 
 void __declspec (dllexport) EuroScopePlugInExit(void)
 {
-	delete pMyPlugIn;
+	if (pMyPlugIn) {
+		static_cast<CEXCDSBridge*>(pMyPlugIn)->Shutdown();
+		delete pMyPlugIn;
+		pMyPlugIn = nullptr;
+	}
+	PluginSentry::Close();
 }
 
 // CEXCDSBridgeApp

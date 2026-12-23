@@ -75,8 +75,9 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
-    <VaatsPluginDir>C:\Users\Awesome O 4000\Documents\Coding\iidsv2\resources\plugin</VaatsPluginDir>
-    <VaatsPluginVersion>2.2.0</VaatsPluginVersion>
+    <VaatsPluginDir Condition="'$(VAATS_PLUGIN_DIR)'!=''">$(VAATS_PLUGIN_DIR)</VaatsPluginDir>
+    <VaatsPluginDir Condition="'$(VaatsPluginDir)'==''">$(ProjectDir)plugin-out</VaatsPluginDir>
+    <VaatsPluginVersion>2.3.0</VaatsPluginVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <LinkIncremental>true</LinkIncremental>
@@ -95,15 +96,16 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_WINDOWS;_DEBUG;_USRDLL;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_WINDOWS;_DEBUG;_USRDLL;SENTRY_BUILD_STATIC;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;$(SolutionDir)third_party\sentry-native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <TreatWChar_tAsBuiltInType>false</TreatWChar_tAsBuiltInType>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <ModuleDefinitionFile>.\EXCDS-Bridge.def</ModuleDefinitionFile>
-      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(SolutionDir)third_party\sentry-build-$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;sentry.lib;winhttp.lib;version.lib;dbghelp.lib;advapi32.lib;synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -120,15 +122,16 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_WINDOWS;_DEBUG;_USRDLL;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;_DEBUG;_USRDLL;SENTRY_BUILD_STATIC;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;$(SolutionDir)third_party\sentry-native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <TreatWChar_tAsBuiltInType>false</TreatWChar_tAsBuiltInType>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <ModuleDefinitionFile>.\EXCDS-Bridge.def</ModuleDefinitionFile>
-      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(SolutionDir)third_party\sentry-build-$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;sentry.lib;winhttp.lib;version.lib;dbghelp.lib;advapi32.lib;synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -147,17 +150,20 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_WINDOWS;NDEBUG;_USRDLL;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;NDEBUG;_USRDLL;SENTRY_BUILD_STATIC;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;$(SolutionDir)third_party\sentry-native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <TreatWChar_tAsBuiltInType>false</TreatWChar_tAsBuiltInType>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
       <ModuleDefinitionFile>.\EXCDS-Bridge.def</ModuleDefinitionFile>
-      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(SolutionDir)third_party\sentry-build-$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;sentry.lib;winhttp.lib;version.lib;dbghelp.lib;advapi32.lib;synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -183,9 +189,9 @@ echo $(VaatsPluginVersion)&gt;"$(VaatsPluginDir)\version.txt"
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_WINDOWS;NDEBUG;_USRDLL;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_WINDOWS;NDEBUG;_USRDLL;SENTRY_BUILD_STATIC;%(PreprocessorDefinitions);BOOST_DATE_TIME_NO_LIB;BOOST_REGEX_NO_LIB;ASIO_STANDALONE;_WEBSOCKETPP_CPP11_STL_;_WEBSOCKETPP_CPP11_FUNCTIONAL_</PreprocessorDefinitions>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)euroscope;$(SolutionDir)socket.io-client-cpp\lib\asio\asio\include;$(SolutionDir)socket.io-client-cpp\lib\websocketpp;$(SolutionDir)socket.io-client-cpp\lib\rapidjson\include;$(SolutionDir)socket.io-client-cpp\src;$(SolutionDir)third_party\sentry-native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <TreatWChar_tAsBuiltInType>false</TreatWChar_tAsBuiltInType>
     </ClCompile>
     <Link>
@@ -193,7 +199,8 @@ echo $(VaatsPluginVersion)&gt;"$(VaatsPluginDir)\version.txt"
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <ModuleDefinitionFile>.\EXCDS-Bridge.def</ModuleDefinitionFile>
-      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(SolutionDir)third_party\sentry-build-$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>$(SolutionDir)euroscope\EuroScopePlugInDll.lib;sentry.lib;winhttp.lib;version.lib;dbghelp.lib;advapi32.lib;synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Midl>
       <MkTypLibCompatible>false</MkTypLibCompatible>
@@ -211,6 +218,8 @@ echo $(VaatsPluginVersion)&gt;"$(VaatsPluginDir)\version.txt"
     <ClCompile Include="EXCDS-Bridge\ApiHelper.cpp" />
     <ClCompile Include="EXCDS-Bridge\CEXCDSBridge.cpp" />
     <ClCompile Include="EXCDS-Bridge\KeyboardBridge.cpp" />
+    <ClCompile Include="EXCDS-Bridge\PluginLog.cpp" />
+    <ClCompile Include="EXCDS-Bridge\PluginSentry.cpp" />
     <ClCompile Include="EXCDS-Bridge\MessageHandler.cpp" />
     <ClCompile Include="EXCDS-Bridge\Response\ExcdsResponse.cpp" />
     <ClCompile Include="socket.io-client-cpp\src\internal\sio_client_impl.cpp" />
@@ -229,6 +238,8 @@ echo $(VaatsPluginVersion)&gt;"$(VaatsPluginDir)\version.txt"
     <ClInclude Include="EXCDS-Bridge\ApiHelper.h" />
     <ClInclude Include="EXCDS-Bridge\CEXCDSBridge.h" />
     <ClInclude Include="EXCDS-Bridge\KeyboardBridge.h" />
+    <ClInclude Include="EXCDS-Bridge\PluginLog.h" />
+    <ClInclude Include="EXCDS-Bridge\PluginSentry.h" />
     <ClInclude Include="EXCDS-Bridge\MessageHandler.h" />
     <ClInclude Include="EXCDS-Bridge\Response\ExcdsResponse.h" />
     <ClInclude Include="framework.h" />
@@ -243,6 +254,10 @@ echo $(VaatsPluginVersion)&gt;"$(VaatsPluginDir)\version.txt"
   <ItemGroup>
     <ResourceCompile Include="EXCDS-Bridge.rc" />
   </ItemGroup>
+  <Target Name="PrepareSentryNative" BeforeTargets="ClCompile">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)scripts\write-sentry-dsn.ps1&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)scripts\build-sentry-native.ps1&quot; -Platform $(Platform)" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
