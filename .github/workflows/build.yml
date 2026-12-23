@@ -15,20 +15,56 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v2
 
-      - name: Install ATL/MFC
+      - name: Install v143 MFC
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
-          $installPath = & $vswhere -latest -property installationPath
+          $setup = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+          $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $installPath) { throw "Visual Studio C++ tools were not found" }
+
+          function Get-V143MfcLib {
+            # v143 is the VS 2022 toolset (MSVC 14.3x/14.4x). A 14.5x latest-MSVC MFC lib does not count.
+            Get-ChildItem -Path (Join-Path $installPath 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -like '14.3*' -or $_.Name -like '14.4*' } |
+              ForEach-Object {
+                $lib = Join-Path $_.FullName 'atlmfc\lib\x86\mfcs140.lib'
+                if (Test-Path $lib) { Get-Item $lib }
+              } |
+              Select-Object -First 1
+          }
+
+          $existing = Get-V143MfcLib
+          if ($existing) {
+            Write-Host "v143 MFC already present: $($existing.FullName)"
+            exit 0
+          }
+
+          # VS 2026 ships the v143 compiler, but MFC for that toolset is a separate component.
+          # Latest-MSVC ATL/MFC does not satisfy PlatformToolset v143.
           $params = @(
-            'modify', '--installPath', $installPath,
-            '--add', 'Microsoft.VisualStudio.Component.VC.ATLMFC',
-            '--quiet', '--norestart', '--nocache', '--force'
+            'modify',
+            '--installPath', $installPath,
+            '--add', 'Microsoft.VisualStudio.Component.VC.14.44.17.14.MFC',
+            '--quiet', '--wait', '--norestart', '--force'
           )
-          Write-Host "Adding ATL/MFC to $installPath"
-          $p = Start-Process -FilePath $installer -ArgumentList $params -Wait -PassThru
-          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "vs_installer failed: $($p.ExitCode)" }
+          Write-Host "Adding v143 MFC to $installPath"
+          $p = Start-Process -FilePath $setup -ArgumentList $params -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+            Get-ChildItem "$env:TEMP\dd_*.log" -ErrorAction SilentlyContinue |
+              Sort-Object LastWriteTime -Descending |
+              Select-Object -First 3 |
+              ForEach-Object {
+                Write-Host "---- $($_.FullName) ----"
+                Get-Content $_.FullName -Tail 80
+              }
+            throw "Visual Studio setup failed: $($p.ExitCode)"
+          }
+
+          $installed = Get-V143MfcLib
+          if (-not $installed) { throw "v143 MFC install finished, but mfcs140.lib is still missing" }
+          Write-Host "v143 MFC installed: $($installed.FullName)"
 
       - name: Build Release Win32
         env:
