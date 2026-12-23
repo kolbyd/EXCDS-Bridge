@@ -15,6 +15,21 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v2
 
+      - name: Install ATL/MFC
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+          $installPath = & $vswhere -latest -property installationPath
+          $params = @(
+            'modify', '--installPath', $installPath,
+            '--add', 'Microsoft.VisualStudio.Component.VC.ATLMFC',
+            '--quiet', '--norestart', '--nocache', '--force'
+          )
+          Write-Host "Adding ATL/MFC to $installPath"
+          $p = Start-Process -FilePath $installer -ArgumentList $params -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "vs_installer failed: $($p.ExitCode)" }
+
       - name: Build Release Win32
         env:
           SENTRY_DSN: https://b285e4227ec34f065b7dafecc697f1ea@o4512648604418048.ingest.us.sentry.io/4512648669560832
