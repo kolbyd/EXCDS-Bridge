@@ -81,11 +81,33 @@ jobs:
         with:
           arch: x86
 
+      - name: Protocol hash
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-protocol.ps1
+
       - name: AircraftInfoParser tests
         shell: cmd
         run: |
           cl /nologo /EHsc /std:c++17 /I. EXCDS-Bridge\AircraftInfoParser.cpp EXCDS-Bridge\AircraftInfoParser_test.cpp /Fe:AircraftInfoParser_test.exe
           AircraftInfoParser_test.exe
+
+      - name: InfParser tests
+        shell: cmd
+        run: |
+          cl /nologo /EHsc /std:c++17 /I. EXCDS-Bridge\InfParser.cpp EXCDS-Bridge\InfParser_test.cpp /Fe:InfParser_test.exe
+          InfParser_test.exe
+
+      - name: Protocol fixture tests
+        shell: cmd
+        run: |
+          cl /nologo /EHsc /std:c++17 /I. /I EXCDS-Bridge /I protocol /I socket.io-client-cpp\src EXCDS-Bridge\Protocol_test.cpp /Fe:Protocol_test.exe
+          Protocol_test.exe
+
+      - name: MessageHandler helper tests
+        shell: cmd
+        run: |
+          cl /nologo /EHsc /std:c++17 /I. /I EXCDS-Bridge EXCDS-Bridge\MessageHandler_test.cpp /Fe:MessageHandler_test.exe
+          MessageHandler_test.exe
 
       - name: Upload EXCDS-Bridge PDB
         if: github.event_name == 'push'
@@ -101,6 +123,9 @@ jobs:
           }
           $pdb = Get-ChildItem -Recurse -Filter EXCDS-Bridge.pdb | Where-Object { $_.FullName -match '\\Release\\' } | Select-Object -First 1
           if (-not $pdb) { throw "EXCDS-Bridge.pdb was not produced" }
-          npx --yes @sentry/cli releases new "excds-bridge@2.3.0" --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT
-          npx --yes @sentry/cli debug-files upload --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT --include-sources $pdb.FullName
-          npx --yes @sentry/cli releases finalize "excds-bridge@2.3.0" --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT
+          $header = Get-Content -Raw "protocol/BridgeProtocol.h"
+          if ($header -notmatch 'PLUGIN_VERSION = "([^"]+)"') { throw "PLUGIN_VERSION missing from BridgeProtocol.h" }
+          $release = "excds-bridge@$($Matches[1])"
+          npx --yes @sentry/cli releases new $release --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT
+          npx --yes @sentry/cli debug-files upload --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT $pdb.FullName
+          npx --yes @sentry/cli releases finalize $release --org $env:SENTRY_ORG --project $env:SENTRY_PROJECT

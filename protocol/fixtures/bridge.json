@@ -1,0 +1,34 @@
+{
+  "accept": {
+    "UPDATE_ALTITUDE": { "id": "UPDATE_ALTITUDE", "callsign": "ACA123", "value": 8000 },
+    "SEND_RAW_MESSAGE": { "id": "SEND_RAW_MESSAGE", "value": ".wallop help" },
+    "REQUEST_ALL_FP_DATA": { "id": "REQUEST_ALL_FP_DATA" },
+    "STATUS": { "plugin_version": "2.5.0", "callsign": "CYYZ_TWR", "cid": "1234567" },
+    "BRIDGE_COMMAND_REJECTED": { "callsign": "ACA123", "event": "UPDATE_ALTITUDE", "message": "not found" },
+    "SEND_CTRLR_DATA": [
+      { "callsign": "CYYZ_TWR", "cjs": "YZ", "frequency": 118.7, "facility": 2 }
+    ],
+    "RT_CORRELATION_UPDATE": {
+      "id": "rt-1",
+      "general": { "callsign": "ACA123" }
+    },
+    "SEND_CHAT_DATA": {
+      "sender": "CYYZ_TWR",
+      "channel": "118.700000",
+      "message": "cleared for takeoff",
+      "type": "freq"
+    },
+    "SEND_PLANE_DATA": { "callsign": "ACA123", "type": "B738", "livery": "ACA" },
+    "CTRLR_DISCONNECT": { "callsign": "CYYZ_TWR", "cjs": "YZ" }
+  },
+  "reject": {
+    "UPDATE_ALTITUDE": { "id": "UPDATE_ALTITUDE", "value": 8000 },
+    "SEND_RAW_MESSAGE": { "id": "SEND_RAW_MESSAGE", "value": ".quit" },
+    "UNKNOWN": { "id": "DROP_TABLES", "callsign": "ACA123" },
+    "SEND_CTRLR_DATA": { "callsign": "CYYZ_TWR" },
+    "RT_CORRELATION_UPDATE": { "id": "", "general": {} },
+    "SEND_CHAT_DATA": { "type": "freq" },
+    "SEND_PLANE_DATA": { "type": "B738" },
+    "CTRLR_DISCONNECT": { "cjs": "YZ" }
+  }
+}

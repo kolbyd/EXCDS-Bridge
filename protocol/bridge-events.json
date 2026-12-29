@@ -1,0 +1,215 @@
+{
+  "protocolVersion": "1.0.0",
+  "pluginVersion": "2.5.0",
+  "host": "127.0.0.1",
+  "port": 7501,
+  "commands": [
+    {
+      "id": "UPDATE_ALTITUDE",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_SCRATCHPAD",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_STATUS",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_TRACKING_STATUS",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_SPEED",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_TIME",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_DEPARTURE_TIME",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_DIRECT",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_ROUTE",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_FLIGHT_PLAN",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_SQUAWK",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_ANNOTATION",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "SYNC_ANNOTATIONS",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_AIRCRAFT_STATE",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_COMM_TYPE",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "NEW_FLIGHT_PLAN",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "UPDATE_POSITIONS",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "HANDOFF_TARGET",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "ACCEPT_HANDOFF",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "REFUSE_HANDOFF",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "ACCEPT_COORD",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "REFUSE_COORD",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "INITIATE_COORDINATION",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "CORRELATE_TARGET",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "DECORRELATE_TARGET",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "PUSH_FLIGHT_STRIP",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "SEND_PDC",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "SEND_FREQ_MESSAGE",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "SEND_RAW_MESSAGE",
+      "required": [
+        "value"
+      ]
+    },
+    {
+      "id": "REQUEST_ALL_FP_DATA",
+      "required": []
+    },
+    {
+      "id": "REQUEST_FP_DATA_CALLSIGN",
+      "required": [
+        "callsign"
+      ]
+    },
+    {
+      "id": "REQUEST_FP_DATA_DESTINATION",
+      "required": []
+    }
+  ],
+  "events": [
+    "CONNECTED",
+    "STATUS",
+    "SEND_CTRLR_DATA",
+    "MASS_SEND_FP_DATA",
+    "SEND_FP_DATA",
+    "MASS_SEND_RT_DATA",
+    "SEND_RT_DATA",
+    "SEND_RT_POS_UPDATE_DATA",
+    "RT_CORRELATION_UPDATE",
+    "FP_PLAN_UPDATE",
+    "FP_CTRL_UPDATE",
+    "FP_STRIP_PUSHED",
+    "FP_DISCONNECT",
+    "SEND_CHAT_DATA",
+    "SEND_PLANE_DATA",
+    "CTRLR_DISCONNECT",
+    "BRIDGE_COMMAND_REJECTED"
+  ]
+}

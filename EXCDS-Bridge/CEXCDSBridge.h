@@ -5,10 +5,13 @@
 #include "Response/ExcdsResponse.h"
 #include "MessageHandler.h"
 
+#include "InfParser.h"
+
 #include <memory>
 #include <mutex>
 #include <queue>
 #include <string>
+#include <vector>
 #include <Windows.h>
 
 class CEXCDSBridge : public EuroScopePlugIn::CPlugIn
@@ -57,6 +60,10 @@ private:
     void create_marshal_window();
     void destroy_marshal_window();
     void reject_inbound(sio::event& e, const std::string& reason);
+    void maybe_query_self_inf();
+    void issue_self_inf(const std::string& callsign);
+    void clear_session_identity();
+    void try_capture_self_inf(const char* sender, const char* receiver, const char* message);
     static LRESULT CALLBACK MarshalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     MessageHandler _messageHandler;
@@ -66,4 +73,10 @@ private:
 
     std::mutex _inboundMutex;
     std::queue<PendingInboundCommand> _inboundQueue;
+
+    std::string _sessionCallsign;
+    std::string _sessionCid;
+    std::string _euroscopeVersion;
+    std::vector<InfPlugin> _sessionPlugins;
+    DWORD _lastInfQueryAt = 0;
 };

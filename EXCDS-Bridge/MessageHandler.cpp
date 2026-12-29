@@ -12,6 +12,8 @@
 #include <cctype>
 #include <Windows.h>
 #include <unordered_set>
+#include <map>
+#include <cstring>
 #include "ApiHelper.h"
 #include "AircraftInfoParser.h"
 #include "EuroScopePlugIn.h"
@@ -19,6 +21,8 @@
 #include "KeyboardBridge.h"
 
 #include "MessageHandler.h"
+#include "MessageFields.h"
+#include "MessageHelpers.h"
 #include "PluginSentry.h"
 
 using namespace sio;
@@ -32,6 +36,54 @@ namespace {
 	CEXCDSBridge* GetBridgeInstance() {
 		return CEXCDSBridge::GetInstance();
 	}
+
+	sio::message::ptr RequireMapMessage(sio::event& e, const char* key) {
+		return RequireObjectField(e.get_message(), key);
+	}
+
+	std::string RequireMapString(sio::event& e, const char* key) {
+		return RequireObjectString(e.get_message(), key);
+	}
+
+	int RequireMapInt(sio::event& e, const char* key) {
+		return RequireObjectInt(e.get_message(), key);
+	}
+
+	bool RequireMapBool(sio::event& e, const char* key) {
+		return RequireObjectBool(e.get_message(), key);
+	}
+
+	const std::vector<sio::message::ptr>& RequireMapVector(sio::event& e, const char* key) {
+		return RequireObjectVector(e.get_message(), key);
+	}
+
+	std::map<std::string, sio::message::ptr>& RequirePayloadMap(sio::event& e) {
+		const auto msg = e.get_message();
+		if (!msg || msg->get_flag() != sio::message::flag_object) {
+			throw std::runtime_error("Payload is not an object");
+		}
+		return msg->get_map();
+	}
+
+	std::string RequireNestedString(const sio::message::ptr& parent, const char* key) {
+		if (!parent || parent->get_flag() != sio::message::flag_object) {
+			throw std::runtime_error("Nested payload is not an object");
+		}
+		auto& map = parent->get_map();
+		const auto it = map.find(key);
+		if (it == map.end() || !it->second || it->second->get_flag() != sio::message::flag_string) {
+			throw std::runtime_error(std::string("Missing string field ") + key);
+		}
+		return it->second->get_string();
+	}
+
+	bool IsAtcCallsign(const std::string& value) {
+		if (value.empty() || value.size() > 16) return false;
+		for (unsigned char c : value) {
+			if (!std::isalnum(c)) return false;
+		}
+		return true;
+	}
 }
 
 #pragma region Update_Methods
@@ -39,15 +91,15 @@ namespace {
 void MessageHandler::UpdatePositions(sio::event& e)
 {
 	try {
-		const auto positions = e.get_message()->get_map()["positions"]->get_vector();
+		const auto positions = RequireMapVector(e, "positions");
 
 		estimates.clear();
 		estimates.reserve(positions.size());
 
 		for (const auto& position : positions) {
-			const std::string name = position->get_map()["name"]->get_string();
-			const std::string lat = position->get_map()["lat"]->get_string();
-			const std::string lon = position->get_map()["lon"]->get_string();
+			const std::string name = RequireNestedString(position, "name");
+			const std::string lat = RequireNestedString(position, "lat");
+			const std::string lon = RequireNestedString(position, "lon");
 
 			EuroScopePlugIn::CPosition pos;
 			pos.LoadFromStrings(lon.c_str(), lat.c_str());
@@ -83,8 +135,11 @@ void MessageHandler::SendPDC(sio::event& e)
 	try {
 		std::lock_guard<std::mutex> lock(KeyboardBridge::SendMutex());
 
-		const std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		const std::string value = e.get_message()->get_map()["value"]->get_string();
+		const std::string callsign = RequireMapString(e, "callsign");
+		const std::string value = RequireMapString(e, "value");
+		if (!IsAtcCallsign(callsign) || !IsPrintableAtcText(value, 400)) {
+			throw std::runtime_error("PDC callsign or text is not allowed");
+		}
 
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
@@ -128,8 +183,13 @@ void MessageHandler::SendFrequencyMessage(sio::event& e)
 	try {
 		std::lock_guard<std::mutex> lock(KeyboardBridge::SendMutex());
 
-		const std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		const std::string value = e.get_message()->get_map()["value"]->get_string();
+		const std::string callsign = RequireMapString(e, "callsign");
+		const std::string value = RequireMapString(e, "value");
+		const std::string trimmedCallsign = TrimCopy(callsign);
+		if ((!trimmedCallsign.empty() && !IsAtcCallsign(trimmedCallsign)) ||
+			!IsPrintableAtcText(value, 400)) {
+			throw std::runtime_error("Frequency callsign or text is not allowed");
+		}
 
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
@@ -167,7 +227,10 @@ void MessageHandler::SendRawTextMessage(sio::event& e)
 	try {
 		std::lock_guard<std::mutex> lock(KeyboardBridge::SendMutex());
 
-		const std::string value = e.get_message()->get_map()["value"]->get_string();
+		const std::string value = RequireMapString(e, "value");
+		if (!IsAllowedRawEuroScopeMessage(value)) {
+			throw std::runtime_error("SEND_RAW_MESSAGE value is not an allowed EuroScope command");
+		}
 
 		auto response = object_message::create();
 
@@ -200,8 +263,8 @@ void MessageHandler::SendRawTextMessage(sio::event& e)
 void MessageHandler::HandoffTarget(sio::event& e)
 {
 	try {
-		const std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		const std::string cjs = e.get_message()->get_map()["cjs"]->get_string();
+		const std::string callsign = RequireMapString(e, "callsign");
+		const std::string cjs = RequireMapString(e, "cjs");
 
 		auto response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
@@ -313,7 +376,7 @@ bool MessageHandler::HandoffRefuseChecks(EuroScopePlugIn::CFlightPlan fp, sio::m
 void MessageHandler::RefuseHandoff(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
 		std::transform(callsign.begin(), callsign.end(), callsign.begin(),
 			[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
 
@@ -342,7 +405,7 @@ void MessageHandler::RefuseHandoff(sio::event& e)
 void MessageHandler::AcceptHandoff(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
 		std::transform(callsign.begin(), callsign.end(), callsign.begin(),
 			[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
 
@@ -406,7 +469,7 @@ void MessageHandler::AcceptHandoff(sio::event& e)
 void MessageHandler::RefuseCoordination(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
 
 		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
 
@@ -430,7 +493,7 @@ void MessageHandler::RefuseCoordination(sio::event& e)
 void MessageHandler::AcceptCoordination(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
 
 		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
 
@@ -454,8 +517,8 @@ void MessageHandler::AcceptCoordination(sio::event& e)
 void MessageHandler::CorrelateTarget(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string id = e.get_message()->get_map()["es_id"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string id = RequireMapString(e, "es_id");
 
 		EuroScopePlugIn::CFlightPlan fp = CEXCDSBridge::GetInstance()->FlightPlanSelect(callsign.c_str());
 		EuroScopePlugIn::CRadarTarget rt = CEXCDSBridge::GetInstance()->RadarTargetSelect(id.c_str());
@@ -480,7 +543,7 @@ void MessageHandler::CorrelateTarget(sio::event& e)
 void MessageHandler::DecorrelateTarget(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
 
 		EuroScopePlugIn::CRadarTarget rt = CEXCDSBridge::GetInstance()->RadarTargetSelect(callsign.c_str());
 
@@ -504,8 +567,8 @@ void MessageHandler::DecorrelateTarget(sio::event& e)
 void MessageHandler::UpdateScratchPad(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string value = e.get_message()->get_map()["value"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string value = RequireMapString(e, "value");
 
 		message::ptr response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
@@ -546,8 +609,8 @@ void MessageHandler::UpdateRoute(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string value = e.get_message()->get_map()["value"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string value = RequireMapString(e, "value");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -585,12 +648,12 @@ void MessageHandler::UpdateRoute(sio::event& e)
 void MessageHandler::UpdateAircraftState(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string etd = e.get_message()->get_map()["etd"]->get_string();
-		std::string ete_hours = e.get_message()->get_map()["ete_hours"]->get_string();
-		std::string ete_mins = e.get_message()->get_map()["ete_mins"]->get_string();
-		std::string depart = e.get_message()->get_map()["depart"]->get_string();
-		std::string dest = e.get_message()->get_map()["dest"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string etd = RequireMapString(e, "etd");
+		std::string ete_hours = RequireMapString(e, "ete_hours");
+		std::string ete_mins = RequireMapString(e, "ete_mins");
+		std::string depart = RequireMapString(e, "depart");
+		std::string dest = RequireMapString(e, "dest");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -635,8 +698,8 @@ void MessageHandler::UpdateDepartureTime(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string value = e.get_message()->get_map()["value"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string value = RequireMapString(e, "value");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -672,24 +735,26 @@ void MessageHandler::UpdateDepartureTime(sio::event& e)
 void MessageHandler::UpdateAltitude(sio::event& e)
 {
 	try {
-		auto& payload = e.get_message()->get_map();
-		std::string callsign = payload["callsign"]->get_string();
-		int cleared = payload["cleared"]->get_int();
-		int final = payload["final"]->get_int();
-		int coordinated = payload["coordinated"]->get_int();
+		auto& payload = RequirePayloadMap(e);
+		std::string callsign = RequireMapString(e, "callsign");
+		int cleared = RequireMapInt(e, "cleared");
+		int final = RequireMapInt(e, "final");
+		int coordinated = RequireMapInt(e, "coordinated");
 
 		// VAATS sends `entry`; older payloads used `enter`. -1 means no change.
 		int entry = -1;
 		try {
-			if (payload.count("entry") && payload["entry"]) {
-				entry = payload["entry"]->get_int();
+			if (payload.count("entry") && payload["entry"] &&
+				payload["entry"]->get_flag() == sio::message::flag_integer) {
+				entry = static_cast<int>(payload["entry"]->get_int());
 			}
 		}
 		catch (...) {}
 		if (entry == -1) {
 			try {
-				if (payload.count("enter") && payload["enter"]) {
-					entry = payload["enter"]->get_int();
+				if (payload.count("enter") && payload["enter"] &&
+					payload["enter"]->get_flag() == sio::message::flag_integer) {
+					entry = static_cast<int>(payload["enter"]->get_int());
 					if (!entry) entry = -1;
 				}
 			}
@@ -740,9 +805,9 @@ void MessageHandler::InitiateCoordination(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string point = e.get_message()->get_map()["point"]->get_string();
-		int altitude = e.get_message()->get_map()["altitude"]->get_int();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string point = RequireMapString(e, "point");
+		int altitude = RequireMapInt(e, "altitude");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -787,14 +852,14 @@ void MessageHandler::UpdateSpeed(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string id = e.get_message()->get_map()["id"]->get_string();
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		int assignedMach = e.get_message()->get_map()["assigned_mach"]->get_int();
-		int assignedSpeed = e.get_message()->get_map()["assigned_speed"]->get_int();
-		int filedSpeed = e.get_message()->get_map()["filed_speed"]->get_int();
+		std::string id = RequireMapString(e, "id");
+		std::string callsign = RequireMapString(e, "callsign");
+		int assignedMach = RequireMapInt(e, "assigned_mach");
+		int assignedSpeed = RequireMapInt(e, "assigned_speed");
+		int filedSpeed = RequireMapInt(e, "filed_speed");
 
 		// Unused for now 
-		//std::string ifrString = e.get_message()->get_map()["ifrString"]->get_string();
+		//std::string ifrString = RequireMapString(e, "ifrString");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -849,19 +914,19 @@ void MessageHandler::UpdateFlightPlan(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string flightRules = e.get_message()->get_map()["flight_rules"]->get_string();
-		std::string acType = e.get_message()->get_map()["aircraft_type"]->get_string();
-		std::string origin = e.get_message()->get_map()["origin"]->get_string();
-		std::string destination = e.get_message()->get_map()["destination"]->get_string();
-		int altitude = e.get_message()->get_map()["altitude"]->get_int();
-		int speed = e.get_message()->get_map()["speed"]->get_int();
-		std::string etehours = e.get_message()->get_map()["etehours"]->get_string();
-		std::string eteminutes = e.get_message()->get_map()["eteminutes"]->get_string();
-		std::string etd = e.get_message()->get_map()["etd"]->get_string();
-		std::string route = e.get_message()->get_map()["route"]->get_string();
-		std::string remarks = e.get_message()->get_map()["remarks"]->get_string();
-		std::string scratchpad = e.get_message()->get_map()["scratchpad"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string flightRules = RequireMapString(e, "flight_rules");
+		std::string acType = RequireMapString(e, "aircraft_type");
+		std::string origin = RequireMapString(e, "origin");
+		std::string destination = RequireMapString(e, "destination");
+		int altitude = RequireMapInt(e, "altitude");
+		int speed = RequireMapInt(e, "speed");
+		std::string etehours = RequireMapString(e, "etehours");
+		std::string eteminutes = RequireMapString(e, "eteminutes");
+		std::string etd = RequireMapString(e, "etd");
+		std::string route = RequireMapString(e, "route");
+		std::string remarks = RequireMapString(e, "remarks");
+		std::string scratchpad = RequireMapString(e, "scratchpad");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -906,9 +971,9 @@ void MessageHandler::UpdateAircraftStatus(sio::event& e)
 {
 	try {
 		// Parse data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string status = e.get_message()->get_map()["status"]->get_string();
-		std::string departureTime = e.get_message()->get_map()["departure_time"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string status = RequireMapString(e, "status");
+		std::string departureTime = RequireMapString(e, "departure_time");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -944,10 +1009,10 @@ void MessageHandler::UpdateAircraftStatus(sio::event& e)
 void MessageHandler::UpdateTrackingStatus(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
 		std::transform(callsign.begin(), callsign.end(), callsign.begin(),
 			[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-		bool assumed = e.get_message()->get_map()["assumed"]->get_bool();
+		bool assumed = RequireMapBool(e, "assumed");
 
 		message::ptr response = object_message::create();
 		response->get_map()["callsign"] = string_message::create(callsign);
@@ -989,8 +1054,8 @@ void MessageHandler::UpdateTrackingStatus(sio::event& e)
 void MessageHandler::PushFlightStrip(sio::event& e)
 {
 	try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string targetController = e.get_message()->get_map()["cjs"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string targetController = RequireMapString(e, "cjs");
 
 		CEXCDSBridge* bridgeInstance = CEXCDSBridge::GetInstance();
 
@@ -1027,9 +1092,9 @@ void MessageHandler::UpdateAnnotation(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string text = e.get_message()->get_map()["text"]->get_string();
-		int index = e.get_message()->get_map()["index"]->get_int();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string text = RequireMapString(e, "text");
+		int index = RequireMapInt(e, "index");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -1058,8 +1123,8 @@ void MessageHandler::UpdateSquawk(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string prefix = e.get_message()->get_map()["prefix"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string prefix = RequireMapString(e, "prefix");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -1102,10 +1167,10 @@ void MessageHandler::UpdateDirectTo(sio::event& e)
 {
 	try {
 		// Get aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		int altitude = e.get_message()->get_map()["altitude"]->get_int();
-		std::string newDestination = e.get_message()->get_map()["new_destination"]->get_string();
-		std::string route = e.get_message()->get_map()["route"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		int altitude = RequireMapInt(e, "altitude");
+		std::string newDestination = RequireMapString(e, "new_destination");
+		std::string route = RequireMapString(e, "route");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -1160,8 +1225,8 @@ void MessageHandler::UpdateTime(sio::event& e)
 {
 	try {
 		// Gate aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string time = e.get_message()->get_map()["time"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string time = RequireMapString(e, "time");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -1198,8 +1263,8 @@ void MessageHandler::UpdateCommuncationType(sio::event& e)
 {
 	try {
 		// Gate aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string type = e.get_message()->get_map()["type"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string type = RequireMapString(e, "type");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -1239,13 +1304,13 @@ void MessageHandler::HandleNewFlightPlan(sio::event& e)
 {
 	try {
 		// Gate aircraft data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-		std::string type = e.get_message()->get_map()["type"]->get_string();
-		std::string origin = e.get_message()->get_map()["origin"]->get_string();
-		std::string dest = e.get_message()->get_map()["dest"]->get_string();
-		std::string route = e.get_message()->get_map()["route"]->get_string();
-		std::string fpType = e.get_message()->get_map()["fpType"]->get_string();
-		int alt = e.get_message()->get_map()["alt"]->get_int();
+		std::string callsign = RequireMapString(e, "callsign");
+		std::string type = RequireMapString(e, "type");
+		std::string origin = RequireMapString(e, "origin");
+		std::string dest = RequireMapString(e, "dest");
+		std::string route = RequireMapString(e, "route");
+		std::string fpType = RequireMapString(e, "fpType");
+		int alt = RequireMapInt(e, "alt");
 
 		// Init Response
 		message::ptr response = object_message::create();
@@ -1296,15 +1361,15 @@ void MessageHandler::HandleNewFlightPlan(sio::event& e)
 void MessageHandler::SyncAnnotations(sio::event& e)  
 {  
     try {
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
-        const auto annotations = e.get_message()->get_map()["annotations"]->get_vector();
+		std::string callsign = RequireMapString(e, "callsign");
+        const auto annotations = RequireMapVector(e, "annotations");
 
 		if (annotations.size() != 6) {
 			OutputDebugString("EXCDS Error: Failed to sync annotations - annotation size disagree");
 			message::ptr response = object_message::create();
 			try {
 				response->get_map()["callsign"] = string_message::create(
-					e.get_message()->get_map()["callsign"]->get_string()
+					RequireMapString(e, "callsign")
 				);
 			}
 			catch (...) {}
@@ -1339,7 +1404,7 @@ void MessageHandler::SyncAnnotations(sio::event& e)
 		// Local annotations are already written — acknowledge even if no controllers to push.
 		EmitFlightPlanPatch(fp, "FP_CTRL_UPDATE");
 
-		const auto ctrls = e.get_message()->get_map()["controllers"]->get_vector();
+		const auto ctrls = RequireMapVector(e, "controllers");
 
 		if (ctrls.size() > 0) {
 			std::vector<std::string> controllers;
@@ -1430,7 +1495,7 @@ void MessageHandler::RequestAircraftByCallsign(sio::event& e)
 {
 	try {
 		// Parse data from EXCDS
-		std::string callsign = e.get_message()->get_map()["callsign"]->get_string();
+		std::string callsign = RequireMapString(e, "callsign");
 		EuroScopePlugIn::CFlightPlan fp = ResolveFlightPlanByCallsign(callsign);
 
 		OutputDebugString(callsign.c_str());
@@ -1471,7 +1536,7 @@ void MessageHandler::RequestAircraftByCallsign(sio::event& e)
 void MessageHandler::RequestAircraftByDestination(sio::event& e)
 {
 	try {
-		std::string destination = e.get_message()->get_map()["destination"]->get_string();
+		std::string destination = RequireMapString(e, "destination");
 		std::transform(destination.begin(), destination.end(), destination.begin(),
 			[](unsigned char c) { return static_cast<char>(std::toupper(c)); });
 
@@ -2110,7 +2175,7 @@ bool MessageHandler::PrepareFlightPlanDataResponse(EuroScopePlugIn::CFlightPlan 
 bool MessageHandler::FlightPlanChecks(EuroScopePlugIn::CFlightPlan fp, message::ptr response, sio::event& e)
 {
 	//#if _DEBUG
-	//	CEXCDSBridge::GetInstance()->DisplayUserMessage("EXCDS Bridge [DEBUG]", "Msg Recieve", e.get_message()->get_map()["message"]->get_string().c_str(), true, true, true, true, true);
+	//	CEXCDSBridge::GetInstance()->DisplayUserMessage("EXCDS Bridge [DEBUG]", "Msg Recieve", RequireMapString(e, "message").c_str(), true, true, true, true, true);
 	//#endif
 
 	try {
@@ -2154,7 +2219,7 @@ void MessageHandler::EmitBridgeCommandRejected(sio::event& e, const std::string&
 	message::ptr logPayload = object_message::create();
 	std::string callsign;
 	try {
-		callsign = e.get_message()->get_map()["callsign"]->get_string();
+		callsign = RequireMapString(e, "callsign");
 	}
 	catch (...) {
 		callsign = "";
@@ -2179,71 +2244,9 @@ void MessageHandler::AckNotModifiedAndReject(sio::event& e, message::ptr respons
 std::string MessageHandler::AddRunwayToRoute(std::string runway, EuroScopePlugIn::CFlightPlan fp, bool departure)
 {
 	std::string route = fp.GetFlightPlanData().GetRoute();
-#if _DEBUG
-	CEXCDSBridge::GetInstance()->DisplayUserMessage("EXCDS Bridge [DEBUG]", std::string("ROUTE (" + std::string(fp.GetCallsign()) + ")").c_str(), route.c_str(), true, true, true, true, true);
-#endif
-
-	// Store the SID or STAR depending on what we are looking for.
 	std::string procedure = departure ? fp.GetFlightPlanData().GetSidName() : fp.GetFlightPlanData().GetStarName();
 	std::string airport = departure ? fp.GetFlightPlanData().GetOrigin() : fp.GetFlightPlanData().GetDestination();
-
-	/*
-	* Euroscope uses the format "{PROCEDURE}/{RUNWAY}" when determining runway assignments. If there is no procedure,
-	* the format "{AIRPORT}/{RUNWAY}" is used.
-	*/
-	std::string runwayAssignment;
-	if (procedure != "")
-	{
-		// There should always be a procedure. `.GetStarName()` and `.GetSidName()` always return one if it is in the flight plan,
-		// and registered in the sector file.
-
-		// Regex replaces the current procedure name, and any runway with it.
-		// If the procedure is not found, it will proceed to the bottom of this method.
-		runwayAssignment = procedure + "/" + runway;
-		if (route.find(procedure) != std::string::npos)
-		{
-			route = regex_replace(route, std::regex("(" + procedure + "|" + airport + ")" + "/?[0-3]?[0-9]?"), runwayAssignment);
-
-#if _DEBUG
-			CEXCDSBridge::GetInstance()->DisplayUserMessage("EXCDS Bridge [DEBUG]", std::string("MOD ROUTE (" + std::string(fp.GetCallsign()) + ")").c_str(), route.c_str(), true, true, true, true, true);
-#endif
-
-			return route;
-		}
-	}
-	else
-	{
-		runwayAssignment = airport + "/" + runway;
-
-		// Is the airport already in the route string?
-		if (route.find(airport) != std::string::npos)
-		{
-			// Regex will replace the current airport, and any runway already with it.
-			route = regex_replace(route, std::regex("(" + airport + ")" + "/?[0-3]?[0-9]?"), runwayAssignment);
-
-#if _DEBUG
-			CEXCDSBridge::GetInstance()->DisplayUserMessage("EXCDS Bridge [DEBUG]", std::string("MOD ROUTE (" + std::string(fp.GetCallsign()) + ")").c_str(), route.c_str(), true, true, true, true, true);
-#endif
-
-			return route;
-		}
-	}
-
-	// Add the new runway assignment to the route as it isn't there already
-	if (departure)
-	{
-		route = runwayAssignment + " " + route;
-	}
-	else
-	{
-		route += " " + runwayAssignment;
-	}
-
-#if _DEBUG
-	CEXCDSBridge::GetInstance()->DisplayUserMessage("EXCDS Bridge [DEBUG]", std::string("MOD ROUTE (" + std::string(fp.GetCallsign()) + ")").c_str(), route.c_str(), true, true, true, true, true);
-#endif
-
-	return route;
+	return AddRunwayToRouteString(runway, route, procedure, airport, departure);
 }
 
 void MessageHandler::DirectTo(std::string waypoint, EuroScopePlugIn::CFlightPlan fp, bool newRoute = false)
@@ -2446,35 +2449,7 @@ std::string MessageHandler::SquawkGenerator(std::string squawkPrefix)
 			assignedSquawks.insert(fp.GetControllerAssignedData().GetSquawk());
 		}
 
-		bool wasReset = false;
-		int start = nextAvail;
-		if (start > 78) start = 1; // Reset to 001 if we exceed 7777
-
-		// Now, generate and check for an available squawk code
-		for (int i = nextAvail; i <= 78; i++) {
-			if (i == 78) {
-				if (wasReset) {
-					return "";
-				}
-
-				i = 0;
-				wasReset = true;
-				continue;
-			}
-			
-			if (i % 10 > 7) continue;
-
-			std::string squawkSuffix = std::to_string(i);
-			squawkSuffix.insert(squawkSuffix.begin(), 2 - squawkSuffix.length(), '0'); // Pad to 2 digits
-			std::string transponder = squawkPrefix + squawkSuffix;
-
-			if (assignedSquawks.find(transponder) == assignedSquawks.end()) {
-				nextAvail = i + 1;
-				return transponder;
-			}
-		}
-
-		return "";
+		return NextAvailableSquawk(squawkPrefix, assignedSquawks, nextAvail);
 	}
 	catch (...) {
 		return "";

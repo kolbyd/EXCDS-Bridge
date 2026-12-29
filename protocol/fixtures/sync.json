@@ -1,0 +1,93 @@
+{
+  "accept": {
+    "strips:update": {
+      "icao": "CYYZ",
+      "strips": {
+        "ACA123": {
+          "callsign": "ACA123",
+          "at": 1000,
+          "bay": "seq dep",
+          "keep": false,
+          "isCocked": true,
+          "link": "ACA123"
+        }
+      },
+      "order": { "seqDep": ["ACA123"] }
+    },
+    "flow:update": {
+      "upsert": {
+        "id": "gdp-1",
+        "apt": "CYYZ",
+        "type": "GDP",
+        "acft": "ALL",
+        "start": "1200",
+        "end": "1400",
+        "rate": 30
+      }
+    },
+    "presence:update": {
+      "cid": "1234567",
+      "callsign": "CYYZ_TWR",
+      "position": "CYYZ_TWR",
+      "canEdit": true
+    },
+    "info:update": {
+      "icao": "CYYZ",
+      "upsert": {
+        "id": "note-1",
+        "kind": "INFO",
+        "text": "RWY 05 closed",
+        "createdAt": 1
+      }
+    },
+    "flightplan:updateScratchpad": {
+      "callsign": "aca123",
+      "sfi": "r"
+    },
+    "flightplan:updateRoute": {
+      "callsign": "aca123",
+      "runway": "24l"
+    },
+    "airports:init": [
+      {
+        "icao": "CYYZ",
+        "adr": 0,
+        "vdp": 2,
+        "rwys": ["05/23"]
+      }
+    ]
+  },
+  "reject": {
+    "strips:update": {
+      "icao": "CYYZ",
+      "strips": {
+        "ACA-123": {
+          "callsign": "ACA-123",
+          "at": 1000
+        }
+      }
+    },
+    "flow:update": {
+      "upsert": {
+        "id": "gdp-1",
+        "apt": "YYZ",
+        "type": "GDP",
+        "acft": "ALL",
+        "start": "1200",
+        "end": "1400"
+      }
+    },
+    "presence:update": {
+      "cid": "abc",
+      "callsign": "CYYZ_TWR"
+    },
+    "flightplan:updateScratchpad": {
+      "callsign": "ACA123",
+      "sfi": "HDG090"
+    },
+    "flightplan:updateRoute": {
+      "callsign": "ACA123",
+      "runway": "ILS/24"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 #include "PluginSentry.h"
 #include "sentry_dsn.h"
+#include "../protocol/BridgeProtocol.h"
 
 #define SENTRY_BUILD_STATIC 1
 #include <sentry.h>
@@ -110,7 +111,9 @@ namespace PluginSentry
 		sentry_options_t* options = sentry_options_new();
 		sentry_options_set_dsn(options, dsn.c_str());
 		sentry_options_set_database_path(options, databasePath.c_str());
-		sentry_options_set_release(options, "excds-bridge@2.3.0");
+		const std::string release =
+			std::string("excds-bridge@") + BridgeProtocol::PLUGIN_VERSION;
+		sentry_options_set_release(options, release.c_str());
 		sentry_options_set_environment(options, "production");
 		sentry_options_set_backend(options, nullptr);
 		sentry_options_set_before_send(options, BeforeSend, nullptr);

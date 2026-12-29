@@ -33,6 +33,9 @@
     <ClCompile Include="EXCDS-Bridge\AircraftInfoParser.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="EXCDS-Bridge\InfParser.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="EXCDS-Bridge\ApiHelper.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -43,6 +46,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="EXCDS-Bridge\MessageHandler.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="EXCDS-Bridge\PluginCrashDump.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="EXCDS-Bridge\Response\ExcdsResponse.cpp">
@@ -91,6 +97,9 @@
     <ClInclude Include="EXCDS-Bridge\AircraftInfoParser.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="EXCDS-Bridge\InfParser.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="EXCDS-Bridge\ApiHelper.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -101,6 +110,18 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="EXCDS-Bridge\MessageHandler.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="EXCDS-Bridge\MessageFields.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="EXCDS-Bridge\MessageHelpers.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="EXCDS-Bridge\PluginCrashDump.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="protocol\BridgeProtocol.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="EXCDS-Bridge\Response\ExcdsResponse.h">

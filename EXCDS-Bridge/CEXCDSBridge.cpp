@@ -7,16 +7,19 @@
 #include "stdio.h"
 #include "MessageHandler.h"
 #include "CEXCDSBridge.h"
+#include "InfParser.h"
+#include "KeyboardBridge.h"
 #include "PluginLog.h"
 #include "PluginSentry.h"
+#include "../protocol/BridgeProtocol.h"
 
 #define PLUGIN_NAME		"EXCDS Bridge"
-#define PLUGIN_VERSION	"2.3.0"
+#define PLUGIN_VERSION	BridgeProtocol::PLUGIN_VERSION
 #define PLUGIN_AUTHOR	"Kolby Dunning / Liam Shaw"
 #define PLUGIN_LICENSE	"Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)"
 
-const std::string BRIDGE_HOST = "http://127.0.0.1";
-const std::string BRIDGE_PORT = "7501";
+const std::string BRIDGE_HOST = std::string("http://") + BridgeProtocol::HOST;
+const std::string BRIDGE_PORT = std::to_string(BridgeProtocol::PORT);
 /** STATUS / controllers / RT prune / slim FP heartbeat */
 constexpr int BRIDGE_HEARTBEAT_SECONDS = 5;
 /** Full FP payload with route points */
@@ -78,6 +81,7 @@ void CEXCDSBridge::ensure_socket_connected()
 	try {
 		sio::message::ptr auth = sio::object_message::create();
 		auth->get_map()["token"] = sio::string_message::create(token);
+		auth->get_map()["protocolVersion"] = sio::string_message::create(BridgeProtocol::PROTOCOL_VERSION);
 		socketClient.connect(
 			BRIDGE_HOST + ":" + BRIDGE_PORT,
 			std::map<std::string, std::string>{},
@@ -126,6 +130,7 @@ void CEXCDSBridge::Shutdown()
 		socketClient.close();
 	}
 	destroy_marshal_window();
+	clear_session_identity();
 	if (instance == this) {
 		instance = nullptr;
 	}
@@ -235,39 +240,39 @@ void CEXCDSBridge::bind_events()
 	_eventsBound = false;
 
 	// Mutators that touch EuroScope APIs — marshalled onto the plugin/OnTimer thread.
-	bind_queued(sock, "UPDATE_ALTITUDE", &MessageHandler::UpdateAltitude);
-	bind_queued(sock, "UPDATE_SCRATCHPAD", &MessageHandler::UpdateScratchPad);
-	bind_queued(sock, "UPDATE_TIME", &MessageHandler::UpdateTime);
-	bind_queued(sock, "UPDATE_DEPARTURE_TIME", &MessageHandler::UpdateDepartureTime);
-	bind_queued(sock, "UPDATE_SPEED", &MessageHandler::UpdateSpeed);
-	bind_queued(sock, "UPDATE_STATUS", &MessageHandler::UpdateAircraftStatus);
-	bind_queued(sock, "UPDATE_DIRECT", &MessageHandler::UpdateDirectTo);
-	bind_queued(sock, "UPDATE_FLIGHT_PLAN", &MessageHandler::UpdateFlightPlan);
-	bind_queued(sock, "UPDATE_ROUTE", &MessageHandler::UpdateRoute);
-	bind_queued(sock, "UPDATE_SQUAWK", &MessageHandler::UpdateSquawk);
-	bind_queued(sock, "NEW_FLIGHT_PLAN", &MessageHandler::HandleNewFlightPlan);
-	bind_queued(sock, "UPDATE_POSITIONS", &MessageHandler::UpdatePositions);
-	bind_queued(sock, "REFUSE_COORD", &MessageHandler::RefuseCoordination);
-	bind_queued(sock, "ACCEPT_COORD", &MessageHandler::AcceptCoordination);
-	bind_queued(sock, "CORRELATE_TARGET", &MessageHandler::CorrelateTarget);
-	bind_queued(sock, "DECORRELATE_TARGET", &MessageHandler::DecorrelateTarget);
-	bind_queued(sock, "UPDATE_ANNOTATION", &MessageHandler::UpdateAnnotation);
-	bind_queued(sock, "UPDATE_AIRCRAFT_STATE", &MessageHandler::UpdateAircraftState);
-	bind_queued(sock, "PUSH_FLIGHT_STRIP", &MessageHandler::PushFlightStrip);
-	bind_queued(sock, "UPDATE_COMM_TYPE", &MessageHandler::UpdateCommuncationType);
-	bind_queued(sock, "SYNC_ANNOTATIONS", &MessageHandler::SyncAnnotations);
-	bind_queued(sock, "INITIATE_COORDINATION", &MessageHandler::InitiateCoordination);
-	bind_queued(sock, "REQUEST_ALL_FP_DATA", &MessageHandler::RequestAllAircraft);
-	bind_queued(sock, "REQUEST_FP_DATA_CALLSIGN", &MessageHandler::RequestAircraftByCallsign);
-	bind_queued(sock, "REQUEST_FP_DATA_DESTINATION", &MessageHandler::RequestAircraftByDestination);
+	bind_queued(sock, BridgeProtocol::UPDATE_ALTITUDE, &MessageHandler::UpdateAltitude);
+	bind_queued(sock, BridgeProtocol::UPDATE_SCRATCHPAD, &MessageHandler::UpdateScratchPad);
+	bind_queued(sock, BridgeProtocol::UPDATE_TIME, &MessageHandler::UpdateTime);
+	bind_queued(sock, BridgeProtocol::UPDATE_DEPARTURE_TIME, &MessageHandler::UpdateDepartureTime);
+	bind_queued(sock, BridgeProtocol::UPDATE_SPEED, &MessageHandler::UpdateSpeed);
+	bind_queued(sock, BridgeProtocol::UPDATE_STATUS, &MessageHandler::UpdateAircraftStatus);
+	bind_queued(sock, BridgeProtocol::UPDATE_DIRECT, &MessageHandler::UpdateDirectTo);
+	bind_queued(sock, BridgeProtocol::UPDATE_FLIGHT_PLAN, &MessageHandler::UpdateFlightPlan);
+	bind_queued(sock, BridgeProtocol::UPDATE_ROUTE, &MessageHandler::UpdateRoute);
+	bind_queued(sock, BridgeProtocol::UPDATE_SQUAWK, &MessageHandler::UpdateSquawk);
+	bind_queued(sock, BridgeProtocol::NEW_FLIGHT_PLAN, &MessageHandler::HandleNewFlightPlan);
+	bind_queued(sock, BridgeProtocol::UPDATE_POSITIONS, &MessageHandler::UpdatePositions);
+	bind_queued(sock, BridgeProtocol::REFUSE_COORD, &MessageHandler::RefuseCoordination);
+	bind_queued(sock, BridgeProtocol::ACCEPT_COORD, &MessageHandler::AcceptCoordination);
+	bind_queued(sock, BridgeProtocol::CORRELATE_TARGET, &MessageHandler::CorrelateTarget);
+	bind_queued(sock, BridgeProtocol::DECORRELATE_TARGET, &MessageHandler::DecorrelateTarget);
+	bind_queued(sock, BridgeProtocol::UPDATE_ANNOTATION, &MessageHandler::UpdateAnnotation);
+	bind_queued(sock, BridgeProtocol::UPDATE_AIRCRAFT_STATE, &MessageHandler::UpdateAircraftState);
+	bind_queued(sock, BridgeProtocol::PUSH_FLIGHT_STRIP, &MessageHandler::PushFlightStrip);
+	bind_queued(sock, BridgeProtocol::UPDATE_COMM_TYPE, &MessageHandler::UpdateCommuncationType);
+	bind_queued(sock, BridgeProtocol::SYNC_ANNOTATIONS, &MessageHandler::SyncAnnotations);
+	bind_queued(sock, BridgeProtocol::INITIATE_COORDINATION, &MessageHandler::InitiateCoordination);
+	bind_queued(sock, BridgeProtocol::REQUEST_ALL_FP_DATA, &MessageHandler::RequestAllAircraft);
+	bind_queued(sock, BridgeProtocol::REQUEST_FP_DATA_CALLSIGN, &MessageHandler::RequestAircraftByCallsign);
+	bind_queued(sock, BridgeProtocol::REQUEST_FP_DATA_DESTINATION, &MessageHandler::RequestAircraftByDestination);
 
-	bind_queued(sock, "UPDATE_TRACKING_STATUS", &MessageHandler::UpdateTrackingStatus);
-	bind_queued(sock, "HANDOFF_TARGET", &MessageHandler::HandoffTarget);
-	bind_queued(sock, "REFUSE_HANDOFF", &MessageHandler::RefuseHandoff);
-	bind_queued(sock, "ACCEPT_HANDOFF", &MessageHandler::AcceptHandoff);
-	bind_queued(sock, "SEND_PDC", &MessageHandler::SendPDC);
-	bind_queued(sock, "SEND_RAW_MESSAGE", &MessageHandler::SendRawTextMessage);
-	bind_queued(sock, "SEND_FREQ_MESSAGE", &MessageHandler::SendFrequencyMessage);
+	bind_queued(sock, BridgeProtocol::UPDATE_TRACKING_STATUS, &MessageHandler::UpdateTrackingStatus);
+	bind_queued(sock, BridgeProtocol::HANDOFF_TARGET, &MessageHandler::HandoffTarget);
+	bind_queued(sock, BridgeProtocol::REFUSE_HANDOFF, &MessageHandler::RefuseHandoff);
+	bind_queued(sock, BridgeProtocol::ACCEPT_HANDOFF, &MessageHandler::AcceptHandoff);
+	bind_queued(sock, BridgeProtocol::SEND_PDC, &MessageHandler::SendPDC);
+	bind_queued(sock, BridgeProtocol::SEND_RAW_MESSAGE, &MessageHandler::SendRawTextMessage);
+	bind_queued(sock, BridgeProtocol::SEND_FREQ_MESSAGE, &MessageHandler::SendFrequencyMessage);
 
 	_eventsBound = true;
 }
@@ -326,6 +331,22 @@ void CEXCDSBridge::emit_heartbeat(bool fullFlightPlans)
 
 	statusMessage->get_map()["plugin_version"] = sio::string_message::create(PLUGIN_VERSION);
 	statusMessage->get_map()["connection"] = sio::int_message::create(bridgeInstance->GetConnectionType());
+	if (!bridgeInstance->_sessionCid.empty()) {
+		statusMessage->get_map()["cid"] = sio::string_message::create(bridgeInstance->_sessionCid);
+	}
+	if (!bridgeInstance->_euroscopeVersion.empty()) {
+		statusMessage->get_map()["euroscope_version"] = sio::string_message::create(bridgeInstance->_euroscopeVersion);
+	}
+	if (!bridgeInstance->_sessionPlugins.empty()) {
+		sio::message::ptr plugins = sio::array_message::create();
+		for (const InfPlugin& plugin : bridgeInstance->_sessionPlugins) {
+			sio::message::ptr entry = sio::object_message::create();
+			entry->get_map()["name"] = sio::string_message::create(plugin.name);
+			entry->get_map()["version"] = sio::string_message::create(plugin.version);
+			plugins->get_vector().push_back(entry);
+		}
+		statusMessage->get_map()["plugins"] = plugins;
+	}
 
 	EmitSafe("STATUS", statusMessage);
 
@@ -424,6 +445,7 @@ void CEXCDSBridge::OnTimer(int counter)
 		return;
 	}
 	drain_inbound_commands();
+	maybe_query_self_inf();
 
 	ensure_socket_connected();
 	if (!socketClient.opened()) {
@@ -510,6 +532,8 @@ void CEXCDSBridge::OnCompilePrivateChat(const char* sSenderCallsign,
 	const char* sReceiverCallsign,
 	const char* sChatMessage)
 {
+	try_capture_self_inf(sSenderCallsign, sReceiverCallsign, sChatMessage);
+
 	sio::message::ptr response = sio::object_message::create();
 
 	response->get_map()["sender"] = sio::string_message::create(sSenderCallsign);
@@ -586,4 +610,97 @@ void CEXCDSBridge::EmitSafe(const std::string& eventName, sio::message::ptr payl
 		PluginLog::Write("emit failed for " + eventName);
 		PluginSentry::CaptureMessage("emit failed for " + eventName);
 	}
+}
+
+void CEXCDSBridge::clear_session_identity()
+{
+	_sessionCallsign.clear();
+	_sessionCid.clear();
+	_euroscopeVersion.clear();
+	_sessionPlugins.clear();
+	_lastInfQueryAt = 0;
+}
+
+void CEXCDSBridge::issue_self_inf(const std::string& callsign)
+{
+	try {
+		std::lock_guard<std::mutex> lock(KeyboardBridge::SendMutex());
+		KeyboardBridge::FocusEuroScopeWindow();
+		KeyboardBridge::SleepMs(KeyboardBridge::kFocusSettleMs);
+		KeyboardBridge::CapsLockGuard capsGuard;
+		KeyboardBridge::ReturnToCommandLine();
+		const std::string command = ".inf " + callsign;
+		KeyboardBridge::SendString(command);
+		KeyboardBridge::SendPresses({ KeyboardBridge::kEnter });
+		KeyboardBridge::SleepMs(KeyboardBridge::kPostSendMs);
+		PluginLog::Write("issued self INF for " + callsign);
+	}
+	catch (const std::exception& ex) {
+		PluginLog::Write(std::string("self INF failed: ") + ex.what());
+	}
+}
+
+void CEXCDSBridge::maybe_query_self_inf()
+{
+	const int connection = GetConnectionType();
+	if (!InfParser::IsLiveVatsimConnection(connection)) {
+		if (!_sessionCid.empty() || !_sessionCallsign.empty()) {
+			clear_session_identity();
+		}
+		return;
+	}
+
+	EuroScopePlugIn::CController me = ControllerMyself();
+	if (!me.IsValid()) {
+		return;
+	}
+
+	const char* rawCallsign = me.GetCallsign();
+	if (!rawCallsign || !*rawCallsign) {
+		return;
+	}
+
+	const std::string callsign = rawCallsign;
+	if (!_sessionCallsign.empty() && _sessionCallsign != callsign) {
+		clear_session_identity();
+	}
+	_sessionCallsign = callsign;
+
+	if (!_sessionCid.empty()) {
+		return;
+	}
+
+	const DWORD now = GetTickCount();
+	if (_lastInfQueryAt != 0 && (now - _lastInfQueryAt) < 5000) {
+		return;
+	}
+	_lastInfQueryAt = now;
+	issue_self_inf(callsign);
+}
+
+void CEXCDSBridge::try_capture_self_inf(const char* sender, const char* receiver, const char* message)
+{
+	if (!sender || !receiver || !message) {
+		return;
+	}
+
+	const std::string selfCallsign = _sessionCallsign.empty()
+		? std::string(ControllerMyself().IsValid() && ControllerMyself().GetCallsign()
+			? ControllerMyself().GetCallsign()
+			: "")
+		: _sessionCallsign;
+
+	if (!InfParser::IsSelfInfReply(sender, receiver, selfCallsign, message)) {
+		return;
+	}
+
+	const ParsedInf parsed = InfParser::Parse(message);
+	if (!parsed.ok) {
+		return;
+	}
+
+	_sessionCid = parsed.cid;
+	_euroscopeVersion = parsed.euroscopeVersion;
+	_sessionPlugins = parsed.plugins;
+	PluginLog::Write("captured session CID " + _sessionCid);
 }
