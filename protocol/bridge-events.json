@@ -1,6 +1,6 @@
 {
   "protocolVersion": "1.0.0",
-  "pluginVersion": "2.5.0",
+  "pluginVersion": "2.5.1",
   "host": "127.0.0.1",
   "port": 7501,
   "commands": [

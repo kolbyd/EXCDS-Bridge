@@ -1,10 +1,10 @@
 {
   "protocolVersion": "1.0.0",
-  "hash": "0f1de8ce82a866a9e779dde8134c2b81d877c569dcf9ea75155eefff4be7c814",
+  "hash": "a9f57c2f38e76d8a2f5072a0896ed413115bf784c7a747a57513250a9c376b60",
   "files": {
     "bridge/commands.ts": "eeb4b726216febbe77dbfbb6b12d580d65764b592d9faa98f74ad7a79300e989",
     "bridge/protocol.ts": "7a7fb09903460d06b16fbe2faa98452f596814d45f3c06e31fe73bbaa7fe9cd0",
-    "fixtures/bridge.json": "130d4330a817cfcbf6ee79eb39b6316ad8b65fbf82aa74add72739958ebf366a",
+    "fixtures/bridge.json": "075ab70caab28b62a3c908963ef7f36ac02f6162606e9c78d917bca748d1014e",
     "fixtures/sync.json": "8eed4151dceb61994b633d450855226138e8bff5406795974ce8309e2c3b9556",
     "hash.ts": "e545ba3cff53d17070d84aded753e8bb2ac3ed4fad58a0d5a121beec56b9421e",
     "index.ts": "cdd4be3bf5bcbf292ed429180581c919301df5edc466be3c7fb73789c5edb738",
@@ -16,6 +16,6 @@
     "training/events.ts": "a9f69370487942d5ac3058b18f968ce17e5f04d8e58b94eba89a1fa9fbbea7da",
     "training/parse.ts": "5e5bdf9505dd450665a90a504ea0ff33beb144ca93e912a285a048c5f9b65f66",
     "training/schemas.ts": "345af0216df7f1368fe5dcb4b77e1dc6d452845024365c0ec5d724dd4b3617a6",
-    "version.ts": "31651b257862f451e970f41f481f7806f18ea00f3c8a09bf9480b699c619d299"
+    "version.ts": "20f989a0e5cd387b5defb741b20b7937e9198dfeba636e14807279cf912bc037"
   }
 }

@@ -2,7 +2,7 @@
 
 // Vendored from iidsv2 shared/protocol. Do not edit by hand.
 namespace BridgeProtocol {
-	static const char* const PLUGIN_VERSION = "2.5.0";
+	static const char* const PLUGIN_VERSION = "2.5.1";
 	static const char* const PROTOCOL_VERSION = "1.0.0";
 	static const char* const HOST = "127.0.0.1";
 	static const int PORT = 7501;

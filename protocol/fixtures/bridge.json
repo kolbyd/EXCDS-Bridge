@@ -3,7 +3,7 @@
     "UPDATE_ALTITUDE": { "id": "UPDATE_ALTITUDE", "callsign": "ACA123", "value": 8000 },
     "SEND_RAW_MESSAGE": { "id": "SEND_RAW_MESSAGE", "value": ".wallop help" },
     "REQUEST_ALL_FP_DATA": { "id": "REQUEST_ALL_FP_DATA" },
-    "STATUS": { "plugin_version": "2.5.0", "callsign": "CYYZ_TWR", "cid": "1234567" },
+    "STATUS": { "plugin_version": "2.5.1", "callsign": "CYYZ_TWR", "cid": "1234567" },
     "BRIDGE_COMMAND_REJECTED": { "callsign": "ACA123", "event": "UPDATE_ALTITUDE", "message": "not found" },
     "SEND_CTRLR_DATA": [
       { "callsign": "CYYZ_TWR", "cjs": "YZ", "frequency": 118.7, "facility": 2 }

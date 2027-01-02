@@ -172,7 +172,7 @@ std::vector<std::string> RequiredKeys(const std::string& eventsJson, const std::
 
 int main()
 {
-	Expect(std::string(BridgeProtocol::PLUGIN_VERSION) == "2.5.0", "plugin version is 2.5.0");
+	Expect(std::string(BridgeProtocol::PLUGIN_VERSION) == "2.5.1", "plugin version is 2.5.1");
 	Expect(std::string(BridgeProtocol::PROTOCOL_VERSION) == "1.0.0", "protocol version is 1.0.0");
 
 	const std::string bindSource = ReadFile("EXCDS-Bridge/CEXCDSBridge.cpp");
